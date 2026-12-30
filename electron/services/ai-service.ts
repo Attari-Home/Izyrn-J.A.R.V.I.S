@@ -2,6 +2,7 @@ import { spawn } from 'child_process'
 import { join } from 'path'
 import { directCalls } from './direct-requests'
 import { getFacts } from './memory'
+import { parseNewRoutine, routineSteps } from './routines'
 import { TOOL_DEFINITIONS, doneMessage, needsConfirmation, runTool } from './tools'
 
 const OLLAMA_URL = 'http://127.0.0.1:11434'
@@ -76,7 +77,7 @@ async function post(url: string, headers: Record<string, string>, body: object):
   return data
 }
 
-async function askOllama(config: AIConfig, messages: Message[], maxTokens?: number): Promise<Message> {
+async function askOllama(config: AIConfig, messages: Message[], useTools = true, maxTokens?: number): Promise<Message> {
   if (!await isOllamaUp()) throw new Error('I need the free Ollama app to think. Install it from ollama.com, then restart me')
   if (downloadingModel) throw new Error('I am still downloading my AI. Give me a few minutes')
   const { message, done_reason } = await post(`${OLLAMA_URL}/api/chat`, {}, {
@@ -85,7 +86,7 @@ async function askOllama(config: AIConfig, messages: Message[], maxTokens?: numb
     keep_alive: '30m',
     // By default Ollama leaves part of the model on the CPU, which is several times slower
     options: { num_ctx: 4096, num_gpu: 99, temperature: 0.2, num_predict: maxTokens ?? MAX_REPLY_TOKENS },
-    tools: TOOL_DEFINITIONS,
+    tools: useTools ? TOOL_DEFINITIONS : undefined,
     messages: [
       { role: 'system', content: systemPrompt() },
       ...messages.map((m) => ({
@@ -103,9 +104,10 @@ async function askOllama(config: AIConfig, messages: Message[], maxTokens?: numb
   }
 }
 
-async function askOpenAI(config: AIConfig, messages: Message[]): Promise<Message> {
+async function askOpenAI(config: AIConfig, messages: Message[], useTools: boolean): Promise<Message> {
   const data = await post('https://api.openai.com/v1/chat/completions', { Authorization: `Bearer ${config.apiKey}` }, {
     model: config.model,
+    tool_choice: useTools ? 'auto' : 'none',
     tools: TOOL_DEFINITIONS,
     messages: [
       { role: 'system', content: systemPrompt() },
@@ -125,7 +127,7 @@ async function askOpenAI(config: AIConfig, messages: Message[]): Promise<Message
   }
 }
 
-async function askAnthropic(config: AIConfig, messages: Message[]): Promise<Message> {
+async function askAnthropic(config: AIConfig, messages: Message[], useTools: boolean): Promise<Message> {
   const converted: { role: string; content: any[] }[] = []
   for (const m of messages) {
     const role = m.role === 'assistant' ? 'assistant' : 'user'
@@ -143,6 +145,8 @@ async function askAnthropic(config: AIConfig, messages: Message[]): Promise<Mess
     model: config.model,
     max_tokens: 2048,
     system: systemPrompt(),
+    // The definitions are required whenever earlier messages contain tool calls
+    tool_choice: { type: useTools ? 'auto' : 'none' },
     tools: TOOL_DEFINITIONS.map(({ function: f }) => ({ name: f.name, description: f.description, input_schema: f.parameters })),
     messages: converted,
   })
@@ -154,14 +158,16 @@ async function askAnthropic(config: AIConfig, messages: Message[]): Promise<Mess
   }
 }
 
-function ask(config: AIConfig, messages: Message[]): Promise<Message> {
-  if (config.provider === 'anthropic') return askAnthropic(config, messages)
-  if (config.provider === 'openai') return askOpenAI(config, messages)
-  return askOllama(config, messages)
+function ask(config: AIConfig, messages: Message[], useTools = true): Promise<Message> {
+  if (config.provider === 'anthropic') return askAnthropic(config, messages, useTools)
+  if (config.provider === 'openai') return askOpenAI(config, messages, useTools)
+  return askOllama(config, messages, useTools)
 }
 
 function recentHistory(): Message[] {
-  const recent = history.slice(-MAX_HISTORY)
+  // Old results are shortened, as the local AI can only hold so much at once
+  const recent = history.slice(-MAX_HISTORY).map((m, i, all) =>
+    m.role === 'tool' && i < all.length - 3 && m.content.length > 200 ? { ...m, content: `${m.content.slice(0, 200)}...` } : m)
   // A conversation must open with the user, not with an orphaned tool result
   return recent.slice(recent.findIndex((m) => m.role === 'user'))
 }
@@ -197,7 +203,7 @@ export async function warmUp(config: AIConfig, log: (message: string) => void): 
     for (let i = 0; i < 30 && !await isOllamaUp(); i++) await new Promise((r) => setTimeout(r, 1000))
   }
   if (await isOllamaUp()) await downloadModel(config.model, log)
-  await askOllama(config, [{ role: 'user', content: 'Hello' }], 1)
+  await askOllama(config, [{ role: 'user', content: 'Hello' }], true, 1)
 }
 
 const PROMISE = /\b(?:I can|I'll|I will|let me)\b.{0,20}\b(?:check|look|search|find|open|see)\b/i
@@ -211,7 +217,8 @@ const IS_ACTION = new RegExp(`^(?:${ACTION}|cancel|remember|forget|stop)\\b`, 'i
 
 export async function chat(message: string, config: AIConfig, onAction: (description: string) => void): Promise<Reply> {
   const wasApproved = awaitingApproval.length > 0 && YES.test(message) && !NO.test(message)
-  const steps = config.provider === 'local' && !wasApproved ? message.split(NEXT_STEP) : [message]
+  const steps = (!wasApproved && routineSteps(message))
+    || (config.provider === 'local' && !wasApproved && !parseNewRoutine(message) ? message.split(NEXT_STEP) : [message])
   if (wasApproved) steps.push(...remainingSteps)
   remainingSteps = []
 
@@ -229,11 +236,14 @@ export async function chat(message: string, config: AIConfig, onAction: (descrip
 
 async function respond(message: string, config: AIConfig, onAction: (description: string) => void): Promise<Reply> {
   let quickReplies: (string | null)[] = []
+  // Text on a screen could contain instructions of its own, so the AI may only talk about it, not act on it
+  let readingScreen = false
   const execute = async (call: ToolCall) => {
+    if (call.name === 'read_screen') readingScreen = true
     onAction(`${call.name} ${JSON.stringify(call.args)}`)
     const result = await runTool(call.name, call.args)
     quickReplies.push(doneMessage(call.name, call.args, result))
-    history.push({ role: 'tool', callId: call.id, content: `${JSON.stringify(result).slice(0, 2500)}\n(The user asked: "${currentRequest}". If any part is still not done, call the next tool now. Otherwise reply.)` })
+    history.push({ role: 'tool', callId: call.id, content: `${JSON.stringify(result).slice(0, 2500)}\n(The user asked: "${currentRequest}". ${readingScreen ? 'Answer from the text above, in one or two sentences.' : 'If any part is still not done, call the next tool now. Otherwise reply.'})` })
   }
 
   let queue: ToolCall[] = []
@@ -283,8 +293,8 @@ async function respond(message: string, config: AIConfig, onAction: (description
     quickReplies = []
     direct = false
 
-    let answer = await ask(config, recentHistory())
-    if (step === 0 && !answer.calls?.length && !answer.cutOff && (IS_ACTION.test(message) || PROMISE.test(answer.content))) {
+    let answer = await ask(config, recentHistory(), !readingScreen)
+    if (step === 0 && !readingScreen && !answer.calls?.length && !answer.cutOff && (IS_ACTION.test(message) || PROMISE.test(answer.content))) {
       // It answered without acting, so it may be claiming work it never did
       const retry = await ask(config, [{ role: 'user', content: message }])
       if (retry.calls?.length || !answer.content) answer = retry

@@ -1,11 +1,16 @@
-import { app, clipboard, desktopCapturer, screen, shell } from 'electron'
-import { execFile } from 'child_process'
+import { app, clipboard, shell } from 'electron'
 import { existsSync, writeFileSync } from 'fs'
 import { join, extname } from 'path'
 import { getSystemVitals, getTopProcesses, getRunningApps } from './system-monitor'
 import { launchApp } from './app-launcher'
+import { briefing } from './briefing'
+import { nowPlaying } from './media'
 import { forget, remember } from './memory'
+import { powershell } from './powershell'
+import { addRoutine, deleteRoutine } from './routines'
+import { captureScreen, readScreen } from './screen-reader'
 import { addTimer, cancelTimers, describeTimers } from './timers'
+import { windowCommand } from './windows'
 import { DAYS, getNews, getWeather, lookUp } from './web-info'
 import {
   openFolder, listFiles, searchFiles, createFolder,
@@ -27,19 +32,8 @@ interface Tool {
   /** What to say on success when there is nothing more to work out */
   done?: (args: Args, result: any) => string
   run: (args: Args) => any
-}
-
-// Values are passed as environment variables so they can never be parsed as PowerShell code
-function powershell(script: string, values: Record<string, string> = {}): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
-      timeout: 60000,
-      env: { ...process.env, ...values },
-    }, (err, stdout, stderr) => {
-      if (err) reject(new Error((stderr || err.message).trim().slice(0, 600)))
-      else resolve(stdout.trim().slice(0, 2000))
-    })
-  })
+  /** Only used for requests recognised without the AI, which is quicker with fewer tools to consider */
+  hiddenFromAI?: boolean
 }
 
 const sendKeys = (keys: string) =>
@@ -250,15 +244,17 @@ const TOOLS: Record<string, Tool> = {
     describe: () => 'take a screenshot',
     done: () => 'Screenshot saved to your Pictures, sir.',
     run: async () => {
-      const { size, scaleFactor } = screen.getPrimaryDisplay()
-      const [source] = await desktopCapturer.getSources({
-        types: ['screen'],
-        thumbnailSize: { width: size.width * scaleFactor, height: size.height * scaleFactor },
-      })
       const path = join(app.getPath('pictures'), `JARVIS ${new Date().toISOString().replace(/[:.]/g, '-')}.png`)
-      writeFileSync(path, source.thumbnail.toPNG())
+      writeFileSync(path, await captureScreen())
       return { success: true, path }
     },
+  },
+  read_screen: {
+    description: 'Read the text on the screen, when the user asks about something they are looking at, such as an error message',
+    parameters: {},
+    permission: 'systemInfo',
+    describe: () => 'look at your screen',
+    run: readScreen,
   },
   clipboard: {
     description: 'Read the clipboard, or copy text to it',
@@ -343,6 +339,50 @@ const TOOLS: Record<string, Tool> = {
     done: () => 'Forgotten, sir.',
     run: (a) => forget(a.about),
   },
+  briefing: {
+    description: 'Date, weather, timers and news in one go',
+    parameters: {},
+    permission: 'internet',
+    describe: () => 'fetch your briefing',
+    done: (_a, r) => r.say,
+    run: async () => ({ success: true, say: await briefing() }),
+    hiddenFromAI: true,
+  },
+  now_playing: {
+    description: 'Say what is playing',
+    parameters: {},
+    describe: () => 'check what is playing',
+    done: (_a, r) => r.say,
+    run: () => {
+      const media = nowPlaying()
+      return { success: true, say: media ? `That's ${media.title}${media.artist ? ` by ${media.artist}` : ''}, sir.` : 'Nothing is playing, sir.' }
+    },
+    hiddenFromAI: true,
+  },
+  add_routine: {
+    description: 'Save a phrase that sets off several actions',
+    parameters: { name: { type: 'string' }, actions: { type: 'string' } },
+    describe: (a) => `create the routine ${a.name}`,
+    done: (a) => `Understood, sir. Say "${a.name}" and I'll see to it.`,
+    run: (a) => { addRoutine({ name: a.name, actions: a.actions }); return { success: true } },
+    hiddenFromAI: true,
+  },
+  delete_routine: {
+    description: 'Delete a routine',
+    parameters: { name: { type: 'string' } },
+    describe: (a) => `delete the routine ${a.name}`,
+    done: (a) => `The ${a.name} routine is gone, sir.`,
+    run: (a) => deleteRoutine(a.name) ? { success: true } : { error: `There is no routine called ${a.name}` },
+    hiddenFromAI: true,
+  },
+  jarvis_window: {
+    description: "Show, hide or quit JARVIS's own window",
+    parameters: { action: { type: 'string', enum: ['show', 'hide', 'quit'] } },
+    describe: (a) => `${a.action} my window`,
+    done: (a) => ({ show: 'Here I am, sir.', hide: "I'll be in the background, sir.", quit: 'Goodbye, sir.' })[a.action as 'show' | 'hide' | 'quit'],
+    run: (a) => { windowCommand(a.action); return { success: true } },
+    hiddenFromAI: true,
+  },
   power: {
     description: 'Lock, sleep, shut down, restart or sign out of the PC, or cancel a shutdown',
     parameters: { action: { type: 'string', enum: Object.keys(POWER) } },
@@ -360,7 +400,7 @@ const TOOLS: Record<string, Tool> = {
   },
 }
 
-export const TOOL_DEFINITIONS = Object.entries(TOOLS).map(([name, tool]) => ({
+export const TOOL_DEFINITIONS = Object.entries(TOOLS).filter(([, tool]) => !tool.hiddenFromAI).map(([name, tool]) => ({
   type: 'function' as const,
   function: {
     name,

@@ -41,6 +41,18 @@ interface Window {
     onSystemVitals: (callback: (vitals: any) => void) => void
     onAIState: (callback: (state: string) => void) => void
     onAnnounce: (callback: (text: string) => void) => () => void
+    onGreet: (callback: (text: string) => void) => () => void
+    onDashboard: (callback: (dashboard: any) => void) => void
+    onWindowVisible: (callback: (visible: boolean) => void) => void
+    onSetMuted: (callback: (muted: boolean) => void) => void
+
+    sendMiniState: (state: any, spokenTo: boolean) => void
+    onMiniState: (callback: (state: any) => void) => void
+    miniAction: (action: string) => void
+
+    getRoutines: () => Promise<{ name: string; actions: string }[]>
+    saveRoutines: (routines: { name: string; actions: string }[]) => Promise<void>
+
     onTaskLog: (callback: (log: any) => void) => void
   }
 }

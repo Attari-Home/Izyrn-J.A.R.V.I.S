@@ -3,7 +3,7 @@ import { useStore, Theme } from '../../store/useStore'
 import { saveSettingsToBackend } from '../../services/backend'
 import './Settings.css'
 
-type Tab = 'ai' | 'voice' | 'appearance' | 'system'
+type Tab = 'ai' | 'voice' | 'routines' | 'appearance' | 'system'
 
 const DEFAULT_MODELS: Record<string, string> = {
   local: 'qwen2.5:3b',
@@ -23,7 +23,13 @@ export default function Settings() {
     }).catch(() => {})
   }, [])
 
+  const [routines, setRoutines] = useState<{ name: string; actions: string }[] | null>(null)
+  useEffect(() => { window.electronAPI?.getRoutines().then(setRoutines) }, [])
+  const editRoutine = (index: number, change: { name?: string; actions?: string }) =>
+    setRoutines((all) => all!.map((r, i) => i === index ? { ...r, ...change } : r))
+
   const close = () => {
+    if (routines) window.electronAPI?.saveRoutines(routines)
     saveSettingsToBackend()
     setSettingsOpen(false)
   }
@@ -31,6 +37,7 @@ export default function Settings() {
   const tabs: { id: Tab; label: string }[] = [
     { id: 'ai', label: 'AI' },
     { id: 'voice', label: 'VOICE' },
+    { id: 'routines', label: 'ROUTINES' },
     { id: 'appearance', label: 'APPEARANCE' },
     { id: 'system', label: 'SYSTEM' },
   ]
@@ -199,6 +206,32 @@ export default function Settings() {
             </div>
           )}
 
+          {tab === 'routines' && (
+            <div className="settings-section">
+              <div className="setting-info">
+                Say the name and JARVIS does everything next to it, in order. You can also add one by voice: "When I say movie time, close Chrome and set the volume to 80".
+              </div>
+              {(routines || []).map((routine, i) => (
+                <div key={i} className="routine">
+                  <input
+                    value={routine.name}
+                    onChange={(e) => editRoutine(i, { name: e.target.value })}
+                    className="setting-input routine-name"
+                    placeholder="What you say"
+                  />
+                  <input
+                    value={routine.actions}
+                    onChange={(e) => editRoutine(i, { actions: e.target.value })}
+                    className="setting-input"
+                    placeholder="open Spotify, set the volume to 40"
+                  />
+                  <button className="settings-close" title="Delete" onClick={() => setRoutines(routines!.filter((_, n) => n !== i))}>✕</button>
+                </div>
+              ))}
+              <button className="settings-save-btn" onClick={() => setRoutines([...(routines || []), { name: '', actions: '' }])}>ADD ROUTINE</button>
+            </div>
+          )}
+
           {tab === 'appearance' && (
             <div className="settings-section">
               <SettingGroup label="Color Theme">
@@ -265,6 +298,20 @@ export default function Settings() {
                     </div>
                   ))}
                 </div>
+              </SettingGroup>
+
+              <SettingGroup label="Keep listening when I close the window">
+                <ToggleSwitch
+                  value={settings.runInBackground}
+                  onChange={(v) => updateSettings({ runInBackground: v })}
+                />
+              </SettingGroup>
+
+              <SettingGroup label="Floating window over other apps">
+                <ToggleSwitch
+                  value={settings.miniWindow}
+                  onChange={(v) => updateSettings({ miniWindow: v })}
+                />
               </SettingGroup>
 
               <SettingGroup label="Start with Windows">

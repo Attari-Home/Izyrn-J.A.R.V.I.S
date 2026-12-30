@@ -6,7 +6,9 @@ let prevCpuTimes: { idle: number; total: number } | null = null
 let cachedGpu = { model: 'N/A', usage: 0 }
 let cachedDisk = { size: 0, used: 0, use: 0 }
 let cachedBattery = { percent: -1, charging: false, has: false }
-let slowPollCount = 0
+let cachedNetwork = { sent: 0, received: 0 }
+let pollCount = 0
+const HARDWARE_EVERY_POLLS = 8
 
 function getCpuUsage(): number {
   const cpus = os.cpus()
@@ -25,54 +27,50 @@ function getCpuUsage(): number {
   return dTotal > 0 ? Math.round((1 - dIdle / dTotal) * 1000) / 10 : 0
 }
 
+// These take Windows seconds to answer, so they are fetched in the background and the last known values are used
+let fetchingNetwork = false
+function refreshNetwork() {
+  if (fetchingNetwork) return
+  fetchingNetwork = true
+  si.networkStats()
+    .then(([main]) => { cachedNetwork = { sent: main?.tx_sec || 0, received: main?.rx_sec || 0 } })
+    .catch(() => {})
+    .finally(() => { fetchingNetwork = false })
+}
+
+function refreshHardware() {
+  si.fsSize().then(([disk]) => { if (disk) cachedDisk = { size: disk.size, used: disk.used, use: disk.use } }).catch(() => {})
+  si.battery().then((b) => { cachedBattery = { percent: b.percent, charging: b.isCharging, has: b.hasBattery } }).catch(() => {})
+  si.graphics().then(({ controllers: [gpu] }) => {
+    if (gpu) cachedGpu = { model: gpu.model || 'N/A', usage: gpu.utilizationGpu ?? 0 }
+  }).catch(() => {})
+}
+
 async function getSystemVitals() {
-  const cpuPercent = getCpuUsage()
+  refreshNetwork()
+  if (pollCount++ % HARDWARE_EVERY_POLLS === 0) refreshHardware()
 
-  const [mem, net] = await Promise.all([
-    si.mem().catch(() => ({ total: 0, used: 0, active: 0 })),
-    si.networkStats().catch(() => [{ tx_sec: 0, rx_sec: 0 }]),
-  ])
-
-  // heavy queries run every ~8th call (~32 seconds at 4s interval)
-  if (slowPollCount % 8 === 0) {
-    const [disk, battery, graphics] = await Promise.all([
-      si.fsSize().catch(() => [{ size: 0, used: 0, use: 0 }]),
-      si.battery().catch(() => ({ percent: -1, isCharging: false, hasBattery: false })),
-      si.graphics().catch(() => ({ controllers: [] })),
-    ])
-    const d = disk[0] || { size: 0, used: 0, use: 0 }
-    cachedDisk = { size: d.size, used: d.used, use: d.use }
-    cachedBattery = { percent: battery.percent, charging: battery.isCharging, has: battery.hasBattery }
-    const gpu = graphics.controllers?.[0]
-    cachedGpu = { model: gpu?.model || 'N/A', usage: gpu?.utilizationGpu ?? 0 }
-  }
-  slowPollCount++
-
-  const mainNet = net[0] || { tx_sec: 0, rx_sec: 0 }
-
-  const uptimeSeconds = os.uptime()
-  const hours = Math.floor(uptimeSeconds / 3600)
-  const minutes = Math.floor((uptimeSeconds % 3600) / 60)
-  const seconds = Math.floor(uptimeSeconds % 60)
-  const uptime = `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
-
-  const memObj = mem as any
+  const total = os.totalmem()
+  const used = total - os.freemem()
+  const seconds = Math.floor(os.uptime())
+  const twoDigits = (n: number) => String(n).padStart(2, '0')
+  const MB = 1024 * 1024
 
   return {
-    cpu: cpuPercent,
-    ram: Math.round(((memObj.active || memObj.used) / memObj.total) * 1000) / 10,
-    ramTotal: Math.round(memObj.total / (1024 * 1024)),
-    ramUsed: Math.round((memObj.active || memObj.used) / (1024 * 1024)),
+    cpu: getCpuUsage(),
+    ram: Math.round((used / total) * 1000) / 10,
+    ramTotal: Math.round(total / MB),
+    ramUsed: Math.round(used / MB),
     disk: Math.round(cachedDisk.use * 10) / 10,
-    diskTotal: Math.round(cachedDisk.size / (1024 * 1024)),
-    diskUsed: Math.round(cachedDisk.used / (1024 * 1024)),
-    networkSent: Math.round(mainNet.tx_sec || 0),
-    networkRecv: Math.round(mainNet.rx_sec || 0),
+    diskTotal: Math.round(cachedDisk.size / MB),
+    diskUsed: Math.round(cachedDisk.used / MB),
+    networkSent: Math.round(cachedNetwork.sent),
+    networkRecv: Math.round(cachedNetwork.received),
     gpu: cachedGpu.model,
     gpuUsage: cachedGpu.usage,
     battery: cachedBattery.has ? Math.round(cachedBattery.percent) : -1,
     batteryCharging: cachedBattery.charging,
-    uptime,
+    uptime: `${Math.floor(seconds / 3600)}:${twoDigits(Math.floor(seconds / 60) % 60)}:${twoDigits(seconds % 60)}`,
   }
 }
 

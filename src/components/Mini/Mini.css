@@ -1,0 +1,87 @@
+.mini-page, .mini-page body, .mini-page #root {
+  background: transparent;
+}
+
+.mini {
+  position: fixed;
+  inset: 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px 8px 8px;
+  background: rgba(5, 10, 24, 0.94);
+  border: 1px solid var(--border-glow);
+  border-radius: 18px;
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.mini-orb {
+  width: 122px;
+  height: 122px;
+  flex-shrink: 0;
+}
+
+.mini-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.mini-you {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin: 0 78px 4px 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mini-jarvis {
+  font-size: 15px;
+  line-height: 1.25;
+  font-weight: 500;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+
+.mini-buttons {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(5, 10, 24, 0.94);
+  transition: opacity 0.15s;
+  -webkit-app-region: no-drag;
+}
+
+/* Hovering a draggable area isn't reported to the page, so the buttons stay faintly visible */
+.mini-buttons { opacity: 0.45; }
+.mini-buttons:hover { opacity: 1; }
+
+.mini-buttons button {
+  width: 24px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+}
+
+.mini-buttons button:hover { background: rgba(255, 255, 255, 0.12); }
+
+.mini-buttons svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: var(--text-primary);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mini-buttons .mini-muted svg { stroke: var(--accent-danger); }

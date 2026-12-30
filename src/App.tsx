@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useStore } from './store/useStore'
 import { initBackendListeners } from './services/backend'
 import Header from './components/Header/Header'
@@ -9,11 +9,20 @@ import VoiceControl from './components/VoiceControl/VoiceControl'
 import Settings from './components/Settings/Settings'
 import './App.css'
 
+// Matches the longest animation in App.css
+const STARTUP_MS = 2600
+
 export default function App() {
+  const [starting, setStarting] = useState(true)
   const { settings, settingsOpen } = useStore()
 
   useEffect(() => {
     initBackendListeners()
+  }, [])
+
+  useEffect(() => {
+    const timer = setTimeout(() => setStarting(false), STARTUP_MS)
+    return () => clearTimeout(timer)
   }, [])
 
   useEffect(() => {
@@ -26,7 +35,7 @@ export default function App() {
   }, [settings.theme])
 
   return (
-    <div className="jarvis-app">
+    <div className={`jarvis-app ${starting ? 'starting' : ''}`}>
       <div className="grid-bg" />
       <Header />
       <main className="main-content">
@@ -35,6 +44,7 @@ export default function App() {
         <RightSidebar />
       </main>
       <VoiceControl />
+      {starting && <div className="startup-text">INITIALISING J.A.R.V.I.S.</div>}
       {settingsOpen && <Settings />}
     </div>
   )

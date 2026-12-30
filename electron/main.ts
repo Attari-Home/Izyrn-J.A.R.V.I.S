@@ -1,5 +1,4 @@
-import { app, BrowserWindow, ipcMain, shell } from 'electron'
-import { join } from 'path'
+import { app, ipcMain, session, shell } from 'electron'
 import { getSystemVitals, getTopProcesses, getSystemInfo, getRunningApps } from './services/system-monitor'
 import { launchApp, closeApp } from './services/app-launcher'
 import {
@@ -10,19 +9,23 @@ import { chat, clearHistory, warmUp, AIConfig } from './services/ai-service'
 import { setMemoryEnabled } from './services/memory'
 import { load, save } from './services/storage'
 import { restoreTimers } from './services/timers'
-import { checkForUpdates } from './services/updater'
+import { greeting } from './services/briefing'
+import { startDashboard } from './services/dashboard'
+import { getRoutines, saveRoutines } from './services/routines'
+import { checkForUpdates, installUpdate, wasRelaunched } from './services/updater'
+import { createMainWindow, getMainWindow, isMainVisible, miniAction, sendToMini, setWindowOptions, showMain } from './services/windows'
 import { detectVoice, loadSpeechModel, synthesize, transcribe } from './services/speech'
 
-let mainWindow: BrowserWindow | null = null
 let vitalsTimer: ReturnType<typeof setInterval> | null = null
 
-const isDev = !app.isPackaged
+const send = (channel: string, ...args: unknown[]) => getMainWindow()?.webContents.send(channel, ...args)
 
 const loadSettings = () => load<Record<string, any>>('settings.json', {})
 
 function applySettings(settings: Record<string, any>) {
   setMemoryEnabled(settings.conversationMemory !== false)
-  if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!settings.startWithWindows })
+  setWindowOptions({ runInBackground: settings.runInBackground !== false, miniWindow: settings.miniWindow !== false })
+  if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!settings.startWithWindows, args: ['--hidden'] })
 }
 
 function getAIConfig(settings: Record<string, any>): AIConfig {
@@ -34,67 +37,33 @@ function getAIConfig(settings: Record<string, any>): AIConfig {
   }
 }
 
-function createWindow() {
-  mainWindow = new BrowserWindow({
-    width: 1600,
-    height: 1000,
-    minWidth: 1200,
-    minHeight: 800,
-    frame: false,
-    transparent: false,
-    backgroundColor: '#050a18',
-    webPreferences: {
-      preload: join(__dirname, 'preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      webSecurity: true,
-    },
-    icon: join(__dirname, '..', isDev ? 'public' : 'dist', 'icon.png'),
-    show: false,
-  })
-
-  if (isDev) {
-    mainWindow.loadURL('http://localhost:5173')
-  } else {
-    mainWindow.loadFile(join(__dirname, '..', 'dist', 'index.html'))
-  }
-
-  mainWindow.webContents.session.setPermissionRequestHandler((_webContents, _permission, callback) => {
-    callback(true)
-  })
-  mainWindow.webContents.session.setPermissionCheckHandler(() => true)
-
-  mainWindow.once('ready-to-show', () => {
-    mainWindow?.show()
-  })
-
-  mainWindow.on('closed', () => {
-    mainWindow = null
-  })
-}
-
 function startVitalsLoop() {
-  vitalsTimer = setInterval(async () => {
-    if (!mainWindow) return
+  const sendVitals = async () => {
+    if (!isMainVisible()) return
     try {
       const vitals = await getSystemVitals()
-      mainWindow.webContents.send('system-vitals', vitals)
+      send('system-vitals', vitals)
     } catch (e) {
       console.error('Vitals error:', e)
     }
-  }, 4000)
+  }
+  sendVitals()
+  vitalsTimer = setInterval(sendVitals, 4000)
 }
 
 // Window controls
-ipcMain.on('window-minimize', () => mainWindow?.minimize())
+ipcMain.on('window-minimize', () => getMainWindow()?.minimize())
 ipcMain.on('window-maximize', () => {
-  if (mainWindow?.isMaximized()) {
-    mainWindow.unmaximize()
-  } else {
-    mainWindow?.maximize()
-  }
+  const window = getMainWindow()
+  if (window?.isMaximized()) window.unmaximize()
+  else window?.maximize()
 })
-ipcMain.on('window-close', () => mainWindow?.close())
+ipcMain.on('window-close', () => getMainWindow()?.close())
+ipcMain.on('mini-state', (_event, state, spokenTo: boolean) => sendToMini(state, spokenTo))
+ipcMain.on('mini-action', (_event, action: string) => miniAction(action))
+
+ipcMain.handle('get-routines', () => getRoutines())
+ipcMain.handle('save-routines', (_event, routines) => saveRoutines(routines))
 
 ipcMain.handle('open-external', async (_event, url: string) => {
   await shell.openExternal(url)
@@ -168,17 +137,17 @@ ipcMain.handle('ai-chat', async (_event, message: string) => {
   const settings = loadSettings()
   const config = getAIConfig(settings)
 
-  mainWindow?.webContents.send('ai-state', 'thinking')
+  send('ai-state', 'thinking')
 
   try {
     const response = await chat(message, config, (action) => {
-      mainWindow?.webContents.send('ai-state', 'executing')
-      mainWindow?.webContents.send('task-log', { type: 'task', message: action })
+      send('ai-state', 'executing')
+      send('task-log', { type: 'task', message: action })
     })
 
     return { success: true, ...response }
   } catch (e: any) {
-    mainWindow?.webContents.send('ai-state', 'idle')
+    send('ai-state', 'idle')
     return { success: false, error: e.message }
   }
 })
@@ -244,34 +213,46 @@ ipcMain.handle('detect-voice', (_event, samples: Float32Array) => detectVoice(sa
 // Emergency stop
 ipcMain.on('emergency-stop', () => {
   clearHistory()
-  mainWindow?.webContents.send('ai-state', 'idle')
+  send('ai-state', 'idle')
 })
 
 // Two copies would both listen and answer
 if (!app.requestSingleInstanceLock()) app.exit()
 app.on('second-instance', () => {
-  if (mainWindow?.isMinimized()) mainWindow.restore()
-  mainWindow?.focus()
+  showMain()
 })
 
-const log = (message: string) => mainWindow?.webContents.send('task-log', { type: 'system', message })
+const log = (message: string) => send('task-log', { type: 'system', message })
+let stopDashboard = () => {}
 
 app.whenReady().then(() => {
+  session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(true))
+  session.defaultSession.setPermissionCheckHandler(() => true)
+
+  const startHidden = process.argv.includes('--hidden') || wasRelaunched()
   applySettings(loadSettings())
-  createWindow()
-  mainWindow!.webContents.once('did-finish-load', restoreTimers)
-  startVitalsLoop()
-  if (app.isPackaged) mainWindow!.webContents.once('did-finish-load', () => checkForUpdates(log))
-  warmUp(getAIConfig(loadSettings()), log).catch((e) => console.error('AI failed to start:', e))
-  loadSpeechModel()
-    .then(() => {
-      const { localVoice = 'alan', speechSpeed = 1.25 } = loadSettings()
-      return synthesize('Yes, sir?', localVoice, speechSpeed)
+  createMainWindow(startHidden, installUpdate)
+  getMainWindow()!.webContents.once('did-finish-load', () => {
+    if (!startHidden) send('greet', greeting())
+    restoreTimers((message) => {
+      send('announce', message)
+      getMainWindow()?.flashFrame(true)
     })
+    stopDashboard = startDashboard((dashboard) => send('dashboard', dashboard), () => loadSettings().permissions?.internet !== false)
+    // Nobody is looking, so an update can go straight in
+    if (app.isPackaged) checkForUpdates(log, () => { if (!isMainVisible()) installUpdate() })
+  })
+  startVitalsLoop()
+  warmUp(getAIConfig(loadSettings()), log).catch((e) => console.error('AI failed to start:', e))
+  const { localVoice = 'alan', speechSpeed = 1.25 } = loadSettings()
+  // The voice first: it greets the user while the rest loads
+  synthesize(greeting(), localVoice, speechSpeed)
+    .then(() => loadSpeechModel())
+    .then(() => synthesize('Yes, sir?', localVoice, speechSpeed))
     .catch((e) => console.error('Speech models failed to load:', e))
 })
 
-app.on('window-all-closed', () => {
+app.on('will-quit', () => {
   if (vitalsTimer) clearInterval(vitalsTimer)
-  app.quit()
+  stopDashboard()
 })

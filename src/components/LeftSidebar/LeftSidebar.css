@@ -144,7 +144,7 @@
 }
 
 .telemetry-type-command {
-  background: rgba(0, 212, 255, 0.15);
+  background: rgba(var(--accent-rgb), 0.15);
   color: var(--accent);
 }
 

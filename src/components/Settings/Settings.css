@@ -163,7 +163,7 @@
 }
 
 .toggle-on {
-  background: rgba(0, 212, 255, 0.2);
+  background: rgba(var(--accent-rgb), 0.2);
   border-color: var(--accent);
 }
 
@@ -257,7 +257,7 @@
   font-weight: 600;
   letter-spacing: 2px;
   padding: 10px 24px;
-  background: rgba(0, 212, 255, 0.15);
+  background: rgba(var(--accent-rgb), 0.15);
   border: 1px solid var(--accent);
   border-radius: 6px;
   color: var(--accent);
@@ -265,6 +265,23 @@
 }
 
 .settings-save-btn:hover {
-  background: rgba(0, 212, 255, 0.25);
+  background: rgba(var(--accent-rgb), 0.25);
   box-shadow: var(--glow-md);
+}
+
+.settings-tab { padding: 12px 11px; }
+
+.routine {
+  display: flex;
+  gap: 8px;
+}
+
+.routine-name {
+  width: 150px;
+  flex-shrink: 0;
+}
+
+.routine .setting-input:not(.routine-name) {
+  flex: 1;
+  min-width: 0;
 }

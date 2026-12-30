@@ -3,12 +3,13 @@
   --bg-secondary: #0a1628;
   --bg-panel: rgba(10, 22, 40, 0.85);
   --bg-panel-hover: rgba(15, 30, 55, 0.9);
-  --border-color: rgba(0, 212, 255, 0.15);
-  --border-glow: rgba(0, 212, 255, 0.3);
+  --border-color: rgba(var(--accent-rgb), 0.15);
+  --border-glow: rgba(var(--accent-rgb), 0.3);
 
+  --accent-rgb: 0, 212, 255;
   --accent: #00d4ff;
-  --accent-dim: rgba(0, 212, 255, 0.5);
-  --accent-glow: rgba(0, 212, 255, 0.2);
+  --accent-dim: rgba(var(--accent-rgb), 0.5);
+  --accent-glow: rgba(var(--accent-rgb), 0.2);
   --accent-bright: #40e0ff;
   --accent-secondary: #00ffc8;
   --accent-tertiary: #7b61ff;
@@ -26,15 +27,18 @@
   --font-mono: 'Share Tech Mono', monospace;
 
   --panel-radius: 8px;
-  --glow-sm: 0 0 10px rgba(0, 212, 255, 0.15);
-  --glow-md: 0 0 20px rgba(0, 212, 255, 0.2);
-  --glow-lg: 0 0 40px rgba(0, 212, 255, 0.25);
+  --glow-sm: 0 0 10px rgba(var(--accent-rgb), 0.15);
+  --glow-md: 0 0 20px rgba(var(--accent-rgb), 0.2);
+  --glow-lg: 0 0 40px rgba(var(--accent-rgb), 0.25);
 
   --grid-opacity: 0.03;
 }
 
 [data-theme="blue"] {
+  --accent-rgb: 74, 158, 255;
   --accent: #4a9eff;
+  --accent-secondary: #5ce1ff;
+  --accent-tertiary: #8b7bff;
   --accent-dim: rgba(74, 158, 255, 0.5);
   --accent-glow: rgba(74, 158, 255, 0.2);
   --accent-bright: #6db3ff;
@@ -44,7 +48,10 @@
 }
 
 [data-theme="purple"] {
+  --accent-rgb: 168, 85, 247;
   --accent: #a855f7;
+  --accent-secondary: #f08bff;
+  --accent-tertiary: #6d7bff;
   --accent-dim: rgba(168, 85, 247, 0.5);
   --accent-glow: rgba(168, 85, 247, 0.2);
   --accent-bright: #c084fc;
@@ -54,7 +61,10 @@
 }
 
 [data-theme="red"] {
+  --accent-rgb: 239, 68, 68;
   --accent: #ef4444;
+  --accent-secondary: #ffb454;
+  --accent-tertiary: #ff5fa2;
   --accent-dim: rgba(239, 68, 68, 0.5);
   --accent-glow: rgba(239, 68, 68, 0.2);
   --accent-bright: #f87171;

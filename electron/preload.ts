@@ -65,6 +65,32 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('announce', listener)
     return () => { ipcRenderer.removeListener('announce', listener) }
   },
+  onGreet: (callback: (text: string) => void) => {
+    const listener = (_event: unknown, text: string) => callback(text)
+    ipcRenderer.on('greet', listener)
+    return () => { ipcRenderer.removeListener('greet', listener) }
+  },
+  onDashboard: (callback: (dashboard: any) => void) => {
+    ipcRenderer.on('dashboard', (_event, dashboard) => callback(dashboard))
+  },
+  onWindowVisible: (callback: (visible: boolean) => void) => {
+    ipcRenderer.on('window-visible', (_event, visible) => callback(visible))
+  },
+  onSetMuted: (callback: (muted: boolean) => void) => {
+    ipcRenderer.on('set-muted', (_event, muted) => callback(muted))
+  },
+
+  // Floating window
+  sendMiniState: (state: any, spokenTo: boolean) => ipcRenderer.send('mini-state', state, spokenTo),
+  onMiniState: (callback: (state: any) => void) => {
+    ipcRenderer.on('mini-state', (_event, state) => callback(state))
+  },
+  miniAction: (action: string) => ipcRenderer.send('mini-action', action),
+
+  // Routines
+  getRoutines: () => ipcRenderer.invoke('get-routines'),
+  saveRoutines: (routines: any[]) => ipcRenderer.invoke('save-routines', routines),
+
   onTaskLog: (callback: (log: any) => void) => {
     ipcRenderer.on('task-log', (_event, log) => callback(log))
   },

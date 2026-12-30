@@ -34,6 +34,28 @@ export interface DiagnosticStatus {
   permissions: 'granted' | 'partial' | 'denied'
 }
 
+export interface Subtitle { you: string; jarvis: string }
+
+export interface Dashboard {
+  weather: {
+    place: string
+    temperature: number
+    sky: string
+    days: { name: string; sky: string; high: number; low: number; rain: number }[]
+  } | null
+  homeKnown: boolean
+  timers: { at: number; message: string }[]
+  media: { title: string; artist: string; playing: boolean } | null
+}
+
+/** What the floating window shows */
+export interface MiniState extends Subtitle {
+  aiState: AIState
+  level: number
+  theme: Theme
+  muted: boolean
+}
+
 export interface Permissions {
   readFiles: boolean
   modifyFiles: boolean
@@ -61,10 +83,24 @@ export interface Settings {
   animationQuality: 'low' | 'medium' | 'high'
   particleDensity: number
   startWithWindows: boolean
+  runInBackground: boolean
+  miniWindow: boolean
   permissions: Permissions
 }
 
 interface JarvisStore {
+  subtitle: Subtitle
+  setSubtitle: (subtitle: Partial<Subtitle>) => void
+
+  dashboard: Dashboard
+  setDashboard: (dashboard: Dashboard) => void
+
+  windowVisible: boolean
+  setWindowVisible: (visible: boolean) => void
+
+  muted: boolean
+  setMuted: (muted: boolean) => void
+
   aiState: AIState
   setAIState: (state: AIState) => void
 
@@ -110,6 +146,8 @@ const defaultSettings: Settings = {
   animationQuality: 'high',
   particleDensity: 100,
   startWithWindows: false,
+  runInBackground: true,
+  miniWindow: true,
   permissions: {
     readFiles: true,
     modifyFiles: false,
@@ -122,6 +160,18 @@ const defaultSettings: Settings = {
 }
 
 export const useStore = create<JarvisStore>((set, get) => ({
+  subtitle: { you: '', jarvis: '' },
+  setSubtitle: (subtitle) => set((s) => ({ subtitle: { ...s.subtitle, ...subtitle } })),
+
+  dashboard: { weather: null, homeKnown: false, timers: [], media: null },
+  setDashboard: (dashboard) => set({ dashboard }),
+
+  windowVisible: true,
+  setWindowVisible: (windowVisible) => set({ windowVisible }),
+
+  muted: false,
+  setMuted: (muted) => set({ muted }),
+
   aiState: 'idle',
   setAIState: (aiState) => set({ aiState }),
 

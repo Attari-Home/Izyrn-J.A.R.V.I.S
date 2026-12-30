@@ -1,18 +1,20 @@
-import { BrowserWindow } from 'electron'
 import { load, save } from './storage'
 
 const FILE = 'timers.json'
 interface Timer { at: number; message: string }
 
 let timers: Timer[] = []
+let announce = (_message: string) => {}
+let changed = (_timers: Timer[]) => {}
+
+export const getTimers = () => timers
+export const onTimersChange = (listener: typeof changed) => { changed = listener }
 const handles = new Map<Timer, ReturnType<typeof setTimeout>>()
 
 function schedule(timer: Timer) {
   handles.set(timer, setTimeout(() => {
     remove(timer)
-    const window = BrowserWindow.getAllWindows()[0]
-    window?.webContents.send('announce', timer.message)
-    window?.flashFrame(true)
+    announce(timer.message)
   }, Math.max(0, timer.at - Date.now())))
 }
 
@@ -21,20 +23,24 @@ function remove(timer: Timer) {
   handles.delete(timer)
   timers = timers.filter((t) => t !== timer)
   save(FILE, timers)
+  changed(timers)
 }
 
 export function addTimer(ms: number, message: string) {
   const timer = { at: Date.now() + ms, message }
-  timers.push(timer)
+  timers = [...timers, timer]
   save(FILE, timers)
+  changed(timers)
   schedule(timer)
 }
 
 /** Picks up timers set before the app was last closed. */
-export function restoreTimers() {
+export function restoreTimers(whenRinging: (message: string) => void) {
+  announce = whenRinging
   if (timers.length) return
   timers = load<Timer[]>(FILE, []).map((t) => t.at < Date.now() ? { ...t, message: `While I was away, sir: ${t.message}` } : t)
   timers.forEach(schedule)
+  changed(timers)
 }
 
 export function cancelTimers(): number {

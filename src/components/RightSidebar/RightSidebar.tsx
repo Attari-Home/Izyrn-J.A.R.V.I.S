@@ -1,142 +1,14 @@
-import { useRef, useEffect } from 'react'
 import { useStore } from '../../store/useStore'
+import LiveInfo from './LiveInfo'
 import './RightSidebar.css'
 
 export default function RightSidebar() {
   return (
     <aside className="right-sidebar">
-      <ProximityRadar />
+      <LiveInfo />
       <AudioIO />
       <Diagnostics />
     </aside>
-  )
-}
-
-function ProximityRadar() {
-  const canvasRef = useRef<HTMLCanvasElement>(null)
-  const animRef = useRef(0)
-  const timeRef = useRef(0)
-  const dotsRef = useRef<{ angle: number; dist: number; alpha: number; decay: number }[]>([])
-
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const ctx = canvas.getContext('2d')!
-
-    function resize() {
-      const dpr = window.devicePixelRatio || 1
-      const rect = canvas!.getBoundingClientRect()
-      canvas!.width = rect.width * dpr
-      canvas!.height = rect.height * dpr
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    }
-    resize()
-
-    const TARGET_FPS = 30
-    const FRAME_INTERVAL = 1000 / TARGET_FPS
-    let lastFrameTime = 0
-
-    function draw(timestamp: number) {
-      animRef.current = requestAnimationFrame(draw)
-      if (timestamp - lastFrameTime < FRAME_INTERVAL) return
-      const dt = (timestamp - lastFrameTime) / 1000 || 0.033
-      lastFrameTime = timestamp
-      timeRef.current += dt
-      const t = timeRef.current
-      const rect = canvas!.getBoundingClientRect()
-      const w = rect.width
-      const h = rect.height
-      const cx = w / 2
-      const cy = h / 2
-      const maxR = Math.min(cx, cy) - 8
-
-      ctx.clearRect(0, 0, w, h)
-
-      // concentric circles
-      for (let i = 1; i <= 4; i++) {
-        const r = (maxR / 4) * i
-        ctx.strokeStyle = `rgba(0, 212, 255, ${0.08 + (i === 4 ? 0.05 : 0)})`
-        ctx.lineWidth = 0.5
-        ctx.beginPath()
-        ctx.arc(cx, cy, r, 0, Math.PI * 2)
-        ctx.stroke()
-      }
-
-      // crosshairs
-      ctx.strokeStyle = 'rgba(0, 212, 255, 0.06)'
-      ctx.lineWidth = 0.5
-      ctx.beginPath()
-      ctx.moveTo(cx - maxR, cy); ctx.lineTo(cx + maxR, cy)
-      ctx.moveTo(cx, cy - maxR); ctx.lineTo(cx, cy + maxR)
-      ctx.stroke()
-
-      // sweep line
-      const sweepAngle = t * 1.5
-      ctx.strokeStyle = 'rgba(0, 212, 255, 0.4)'
-      ctx.lineWidth = 1
-      ctx.beginPath()
-      ctx.moveTo(cx, cy)
-      ctx.lineTo(cx + Math.cos(sweepAngle) * maxR, cy + Math.sin(sweepAngle) * maxR)
-      ctx.stroke()
-
-      // sweep trail
-      const trailGrad = ctx.createConicGradient(sweepAngle - Math.PI / 3, cx, cy)
-      trailGrad.addColorStop(0, 'transparent')
-      trailGrad.addColorStop(0.08, 'rgba(0, 212, 255, 0.06)')
-      trailGrad.addColorStop(0.1, 'transparent')
-      ctx.fillStyle = trailGrad
-      ctx.beginPath()
-      ctx.arc(cx, cy, maxR, 0, Math.PI * 2)
-      ctx.fill()
-
-      // random blips
-      if (Math.random() < 0.02) {
-        dotsRef.current.push({
-          angle: Math.random() * Math.PI * 2,
-          dist: 0.2 + Math.random() * 0.75,
-          alpha: 0.8,
-          decay: 0.005 + Math.random() * 0.01,
-        })
-      }
-
-      dotsRef.current = dotsRef.current.filter((d) => d.alpha > 0.01)
-      for (const dot of dotsRef.current) {
-        dot.alpha -= dot.decay
-        const dx = cx + Math.cos(dot.angle) * maxR * dot.dist
-        const dy = cy + Math.sin(dot.angle) * maxR * dot.dist
-        ctx.fillStyle = `rgba(0, 212, 255, ${dot.alpha})`
-        ctx.beginPath()
-        ctx.arc(dx, dy, 2, 0, Math.PI * 2)
-        ctx.fill()
-        ctx.fillStyle = `rgba(0, 212, 255, ${dot.alpha * 0.3})`
-        ctx.beginPath()
-        ctx.arc(dx, dy, 5, 0, Math.PI * 2)
-        ctx.fill()
-      }
-
-      // center dot
-      ctx.fillStyle = 'rgba(0, 212, 255, 0.8)'
-      ctx.beginPath()
-      ctx.arc(cx, cy, 2.5, 0, Math.PI * 2)
-      ctx.fill()
-
-    }
-
-    animRef.current = requestAnimationFrame(draw)
-    window.addEventListener('resize', resize)
-    return () => {
-      cancelAnimationFrame(animRef.current)
-      window.removeEventListener('resize', resize)
-    }
-  }, [])
-
-  return (
-    <div className="glass-panel sidebar-panel radar-panel">
-      <div className="section-title">Proximity Radar</div>
-      <div className="radar-wrapper">
-        <canvas ref={canvasRef} className="radar-canvas" />
-      </div>
-    </div>
   )
 }
 

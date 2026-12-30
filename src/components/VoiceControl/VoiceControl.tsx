@@ -6,6 +6,7 @@ import './VoiceControl.css'
 
 // After JARVIS replies, the user can carry on without the wake word for this long
 const FOLLOW_UP_MS = 12000
+const NOTICE_MS = 8000
 
 export default function VoiceControl() {
   const aiState = useStore((s) => s.aiState)
@@ -13,13 +14,15 @@ export default function VoiceControl() {
   const micAllowed = useStore((s) => s.settings.permissions.microphone)
   const microphoneId = useStore((s) => s.settings.microphoneId)
   const setSettingsOpen = useStore((s) => s.setSettingsOpen)
-  const [caption, setCaption] = useState('')
+  const muted = useStore((s) => s.muted)
+  const setMuted = useStore((s) => s.setMuted)
+  const [notice, setNotice] = useState('')
   const followUpUntil = useRef(0)
   const unfinished = useRef<{ text: string; startedAt: number } | null>(null)
 
   const reply = async (text: string, detail?: string) => {
-    const { settings, setAIState, setAudioLevel } = useStore.getState()
-    setCaption(detail ? `${text}  [ ${detail} ]` : text)
+    const { settings, setAIState, setAudioLevel, setSubtitle } = useStore.getState()
+    setSubtitle({ jarvis: detail ? `${text}  [ ${detail} ]` : text })
     if (settings.alwaysSpeak) {
       setAIState('speaking')
       await speak(text, settings, setAudioLevel)
@@ -28,7 +31,7 @@ export default function VoiceControl() {
   }
 
   const handleUtterance = async (samples: Float32Array, startedAt: number) => {
-    const { settings, setAIState, addLog } = useStore.getState()
+    const { settings, setAIState, addLog, setSubtitle } = useStore.getState()
     try {
       setAIState('thinking')
       const heard = parseSpeech(await window.electronAPI!.speechToText(samples)).text
@@ -45,22 +48,24 @@ export default function VoiceControl() {
       }
 
       if (settings.wakeWord && !addressed && startedAt > followUpUntil.current) {
-        setCaption(`Heard "${text}". Say "Hey Jarvis" first.`)
+        setNotice(`Heard "${text}". Say "Hey Jarvis" first.`)
         return
       }
       followUpUntil.current = 0
 
+      setNotice('')
       if (!command) {
+        setSubtitle({ you: '', jarvis: '' })
         await reply('Yes, sir?')
         return
       }
 
-      setCaption(`"${command}"`)
+      setSubtitle({ you: command, jarvis: '' })
       const { text: answer, detail } = await sendCommand(command)
       await reply(answer, detail)
     } catch (e: any) {
       addLog({ type: 'error', message: `Voice: ${e.message}` })
-      setCaption(`Voice error: ${e.message}`)
+      setNotice(`Voice error: ${e.message}`)
     } finally {
       setAIState('idle')
     }
@@ -77,7 +82,7 @@ export default function VoiceControl() {
 
   useEffect(() => {
     const { setDiagnostics, setAIState, setAudioLevel, addLog } = useStore.getState()
-    if (!window.electronAPI || !micAllowed) {
+    if (!window.electronAPI || !micAllowed || muted) {
       setDiagnostics({ microphone: 'inactive' })
       return
     }
@@ -104,11 +109,11 @@ export default function VoiceControl() {
         if (disposed) return opened()
         close = opened
         setDiagnostics({ microphone: 'active' })
-        setCaption('')
+        setNotice('')
       } catch (e: any) {
         if (disposed) return
         setDiagnostics({ microphone: 'error' })
-        setCaption(e.name === 'NotFoundError' ? 'No microphone found. Plug one in.' : `Microphone unavailable: ${e.message}`)
+        setNotice(e.name === 'NotFoundError' ? 'No microphone found. Plug one in.' : `Microphone unavailable: ${e.message}`)
         retry = setTimeout(connect, 3000)
       }
     }
@@ -120,9 +125,23 @@ export default function VoiceControl() {
       close?.()
       cancelSpeech()
     }
-  }, [micAllowed, microphoneId])
+  }, [micAllowed, microphoneId, muted])
+
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(''), NOTICE_MS)
+    return () => clearTimeout(timer)
+  }, [notice])
+
+  useEffect(() => window.electronAPI?.onGreet(async (text) => {
+    await reply(text)
+    // Nobody has spoken yet, so other voices in the room must not be taken for an answer
+    followUpUntil.current = 0
+    useStore.getState().setAIState('idle')
+  }), [])
 
   useEffect(() => window.electronAPI?.onAnnounce(async (text) => {
+    useStore.getState().setSubtitle({ you: '' })
     await reply(text)
     useStore.getState().setAIState('idle')
   }), [])
@@ -138,7 +157,9 @@ export default function VoiceControl() {
   return (
     <footer className="voice-footer">
       <span className={`voice-dot voice-${aiState}`} />
-      <span className="voice-caption">{caption || hint}</span>
+      {muted
+        ? <button className="voice-caption" onClick={() => setMuted(false)}>Microphone muted. Click here to unmute</button>
+        : <span className="voice-caption">{notice || hint}</span>}
       <button className="settings-btn" onClick={() => setSettingsOpen(true)} title="Settings">
         <svg viewBox="0 0 24 24" width="16" height="16">
           <circle cx="12" cy="12" r="3" stroke="currentColor" fill="none" strokeWidth="1.5" />

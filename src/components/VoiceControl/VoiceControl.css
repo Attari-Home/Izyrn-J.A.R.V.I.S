@@ -48,5 +48,5 @@
 .settings-btn:hover {
   border-color: var(--border-glow);
   color: var(--accent);
-  background: rgba(0, 212, 255, 0.08);
+  background: rgba(var(--accent-rgb), 0.08);
 }

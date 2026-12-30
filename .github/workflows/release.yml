@@ -27,11 +27,15 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm version "1.1.${{ github.run_number }}" --no-git-tag-version
+      # Major and minor come from package.json, the last number counts up by itself
+      - run: |
+          VERSION="$(node -p "require('./package.json').version.split('.').slice(0, 2).join('.')").${{ github.run_number }}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          npm version "$VERSION" --no-git-tag-version
       - run: npm run build
       - name: Publish the app
         run: |
-          gh release create "v1.1.${{ github.run_number }}" --target "$GITHUB_SHA" --title "J.A.R.V.I.S. 1.1.${{ github.run_number }}" --generate-notes \
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "J.A.R.V.I.S. $VERSION" --generate-notes \
             release/JARVIS-Setup.exe release/JARVIS-Setup.exe.blockmap release/latest.yml
       - name: Publish the website
         run: |

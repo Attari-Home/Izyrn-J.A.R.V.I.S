@@ -3,6 +3,18 @@ import type { AIState } from '../store/useStore'
 
 function startDemoMode() {
   const store = useStore.getState()
+  store.setDashboard({
+    homeKnown: true,
+    weather: {
+      place: 'London', temperature: 14, sky: 'partly cloudy',
+      days: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'].map((name, i) => ({
+        name, sky: ['partly cloudy', 'clear', 'rainy', 'cloudy', 'clear'][i], high: 16 + i, low: 8 + i, rain: [10, 0, 80, 20, 0][i],
+      })),
+    },
+    timers: [{ at: Date.now() + 25 * 60000, message: 'Check the oven' }],
+    media: { title: 'Back in Black', artist: 'AC/DC', playing: true },
+  })
+  store.setSubtitle({ jarvis: 'Good day, sir. All systems are ready.' })
   store.setBackendConnected(true)
   store.setDiagnostics({ backend: 'connected', ai: 'connected', microphone: 'inactive', permissions: 'granted' })
   store.addLog({ type: 'system', message: 'J.A.R.V.I.S. initialized — demo mode' })
@@ -72,6 +84,18 @@ export function initBackendListeners() {
     useStore.getState().setAIState(state as AIState)
   })
 
+  api.onDashboard((dashboard) => useStore.getState().setDashboard(dashboard))
+  api.onWindowVisible((visible) => useStore.getState().setWindowVisible(visible))
+  api.onSetMuted((muted) => useStore.getState().setMuted(muted))
+
+  // Keep the floating window up to date
+  useStore.subscribe((s, before) => {
+    if (s.aiState === before.aiState && s.audioLevel === before.audioLevel && s.subtitle === before.subtitle
+      && s.settings.theme === before.settings.theme && s.muted === before.muted && s.windowVisible === before.windowVisible) return
+    const spokenTo = s.subtitle !== before.subtitle
+    api.sendMiniState({ aiState: s.aiState, level: s.audioLevel, ...s.subtitle, theme: s.settings.theme, muted: s.muted }, spokenTo)
+  })
+
   api.onTaskLog((log) => {
     useStore.getState().addLog(log)
   })
@@ -96,7 +120,10 @@ export async function sendCommand(message: string): Promise<{ text: string; deta
 function updateAIStatus() {
   const { settings, setDiagnostics } = useStore.getState()
   const ready = settings.aiProvider === 'local' || !!settings.apiKey
-  setDiagnostics({ ai: ready ? 'connected' : 'disconnected' })
+  setDiagnostics({
+    ai: ready ? 'connected' : 'disconnected',
+    permissions: Object.values(settings.permissions).every(Boolean) ? 'granted' : 'partial',
+  })
 }
 
 export async function saveSettingsToBackend() {
