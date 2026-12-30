@@ -25,8 +25,13 @@ interface Window {
     copyFile: (src: string, dst: string) => Promise<any>
     findLargestFiles: (path: string, n: number) => Promise<any>
 
-    aiChat: (message: string) => Promise<{ success: boolean; content?: string; error?: string }>
+    aiChat: (message: string) => Promise<{ success: boolean; text?: string; detail?: string; error?: string }>
     aiClearHistory: () => Promise<any>
+
+    elevenlabsTTS: (text: string, apiKey: string, voiceId?: string) => Promise<string>
+    localTTS: (text: string, voice: string, speed: number) => Promise<{ samples: Float32Array; sampleRate: number }>
+    speechToText: (samples: Float32Array) => Promise<string>
+    detectVoice: (samples: Float32Array) => Promise<number>
 
     loadSettings: () => Promise<any>
     saveSettings: (settings: any) => Promise<any>
@@ -35,6 +40,7 @@ interface Window {
 
     onSystemVitals: (callback: (vitals: any) => void) => void
     onAIState: (callback: (state: string) => void) => void
+    onAnnounce: (callback: (text: string) => void) => () => void
     onTaskLog: (callback: (log: any) => void) => void
   }
 }

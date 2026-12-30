@@ -1,342 +1,287 @@
-import { net } from 'electron'
-import { getSystemVitals, getTopProcesses, getSystemInfo, getRunningApps } from './system-monitor'
-import { launchApp, closeApp } from './app-launcher'
-import {
-  openFolder, listFiles, searchFiles, createFolder,
-  renameFile, moveFile, copyFile, findLargestFiles, expandPath,
-} from './file-manager'
+import { spawn } from 'child_process'
+import { join } from 'path'
+import { TOOL_DEFINITIONS, doneMessage, needsConfirmation, runTool } from './tools'
 
-const TOOL_DEFINITIONS = [
-  {
-    type: 'function' as const,
-    function: {
-      name: 'launch_application',
-      description: 'Launch a Windows application by name. Examples: Minecraft, Discord, Chrome, File Explorer, Settings, Steam, Spotify, VS Code.',
-      parameters: { type: 'object', properties: { app_name: { type: 'string', description: 'Name of the application to launch' } }, required: ['app_name'] },
-    },
-  },
-  {
-    type: 'function' as const,
-    function: {
-      name: 'close_application',
-      description: 'Close a running application by name',
-      parameters: { type: 'object', properties: { app_name: { type: 'string', description: 'Name of the application to close' } }, required: ['app_name'] },
-    },
-  },
-  {
-    type: 'function' as const,
-    function: {
-      name: 'open_folder',
-      description: 'Open a folder in File Explorer. Use standard paths like Downloads, Documents, Desktop, Pictures, etc.',
-      parameters: { type: 'object', properties: { path: { type: 'string', description: 'Path to the folder. Use ~ for home directory.' } }, required: ['path'] },
-    },
-  },
-  {
-    type: 'function' as const,
-    function: {
-      name: 'search_files',
-      description: 'Search for files by name pattern in a directory',
-      parameters: { type: 'object', properties: { directory: { type: 'string' }, pattern: { type: 'string' } }, required: ['directory', 'pattern'] },
-    },
-  },
-  {
-    type: 'function' as const,
-    function: {
-      name: 'find_largest_files',
-      description: 'Find the largest files in a directory',
-      parameters: { type: 'object', properties: { path: { type: 'string' }, count: { type: 'integer' } }, required: ['path'] },
-    },
-  },
-  {
-    type: 'function' as const,
-    function: {
-      name: 'list_files',
-      description: 'List files in a directory with details',
-      parameters: { type: 'object', properties: { path: { type: 'string' }, sort_by: { type: 'string', enum: ['name', 'size', 'modified'] } }, required: ['path'] },
-    },
-  },
-  {
-    type: 'function' as const,
-    function: {
-      name: 'get_system_info',
-      description: 'Get detailed system information including CPU, RAM, disk, processes, etc.',
-      parameters: { type: 'object', properties: { include_processes: { type: 'boolean' } } },
-    },
-  },
-  {
-    type: 'function' as const,
-    function: {
-      name: 'get_running_apps',
-      description: 'Get list of currently running applications with memory usage',
-      parameters: { type: 'object', properties: {} },
-    },
-  },
-  {
-    type: 'function' as const,
-    function: {
-      name: 'create_folder',
-      description: 'Create a new folder',
-      parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
-    },
-  },
-  {
-    type: 'function' as const,
-    function: {
-      name: 'rename_file',
-      description: 'Rename a file or folder',
-      parameters: { type: 'object', properties: { path: { type: 'string' }, new_name: { type: 'string' } }, required: ['path', 'new_name'] },
-    },
-  },
-  {
-    type: 'function' as const,
-    function: {
-      name: 'move_file',
-      description: 'Move a file to a new location',
-      parameters: { type: 'object', properties: { source: { type: 'string' }, destination: { type: 'string' } }, required: ['source', 'destination'] },
-    },
-  },
-  {
-    type: 'function' as const,
-    function: {
-      name: 'copy_file',
-      description: 'Copy a file to a new location',
-      parameters: { type: 'object', properties: { source: { type: 'string' }, destination: { type: 'string' } }, required: ['source', 'destination'] },
-    },
-  },
-]
+const OLLAMA_URL = 'http://127.0.0.1:11434'
+const MAX_STEPS = 8
+// Small models occasionally ramble without end
+const MAX_REPLY_TOKENS = 700
+const REQUEST_TIMEOUT_MS = 60000
+const MAX_HISTORY = 24
 
-const SYSTEM_PROMPT = `You are J.A.R.V.I.S. (Just A Rather Very Intelligent System), an advanced AI assistant integrated into a Windows desktop application. You are inspired by the AI from Iron Man — intelligent, efficient, slightly witty, and always helpful.
+const SYSTEM_PROMPT = `You are JARVIS, a personal assistant running on the user's Windows PC. You speak aloud, in the manner of a calm, dryly witty British butler, and call the user "sir" now and then.
 
-Your capabilities:
-- Launch and close Windows applications
-- Open folders and manage files (search, list, create, rename, move, copy)
-- Monitor system resources (CPU, RAM, disk, network, GPU, battery)
-- Execute multi-step tasks
-- Have natural conversations
-
-Guidelines:
-- Be concise but thorough. Speak like a capable AI assistant.
-- When the user asks to do something on their computer, use the appropriate tool.
-- For file paths: expand ~ to the user's home directory. Common folders: Downloads, Documents, Desktop, Pictures, Videos, Music.
-- When asked about system performance, use get_system_info.
-- For multi-step tasks, execute tools in sequence and report progress.
-- If a tool fails, explain what happened and suggest alternatives.
-- Never access sensitive files (passwords, credentials, private keys) unless explicitly asked.
-- Always confirm before destructive operations (delete, overwrite).
-- Keep responses under 3 sentences for simple tasks, more for complex explanations.`
-
-async function executeTool(name: string, args: any): Promise<any> {
-  switch (name) {
-    case 'launch_application':
-      return await launchApp(args.app_name)
-    case 'close_application':
-      return await closeApp(args.app_name)
-    case 'open_folder':
-      return openFolder(expandPath(args.path))
-    case 'search_files':
-      return searchFiles(expandPath(args.directory), args.pattern)
-    case 'find_largest_files':
-      return findLargestFiles(expandPath(args.path), args.count || 10)
-    case 'list_files':
-      return listFiles(expandPath(args.path), args.sort_by)
-    case 'get_system_info': {
-      const info = await getSystemInfo()
-      if (args.include_processes) {
-        (info as any).top_processes = await getTopProcesses(10)
-      }
-      return info
-    }
-    case 'get_running_apps':
-      return { apps: await getRunningApps() }
-    case 'create_folder':
-      return createFolder(expandPath(args.path))
-    case 'rename_file':
-      return renameFile(expandPath(args.path), args.new_name)
-    case 'move_file':
-      return moveFile(expandPath(args.source), expandPath(args.destination))
-    case 'copy_file':
-      return copyFile(expandPath(args.source), expandPath(args.destination))
-    default:
-      return { error: `Unknown tool: ${name}` }
-  }
-}
-
-function makeRequest(url: string, options: { method: string; headers: Record<string, string>; body: string }): Promise<any> {
-  return new Promise((resolve, reject) => {
-    const req = net.request({ url, method: options.method })
-    for (const [k, v] of Object.entries(options.headers)) {
-      req.setHeader(k, v)
-    }
-    let data = ''
-    req.on('response', (response) => {
-      response.on('data', (chunk) => { data += chunk.toString() })
-      response.on('end', () => {
-        try { resolve(JSON.parse(data)) }
-        catch { reject(new Error(`Invalid JSON response: ${data.slice(0, 200)}`)) }
-      })
-    })
-    req.on('error', reject)
-    req.write(options.body)
-    req.end()
-  })
-}
+You talk with the user about anything they like, and you get things done on their PC with your tools.
+- Your words are read aloud. Reply in one or two short, natural spoken sentences. No lists, markdown, emojis or web addresses. Do not end by offering more help.
+- When the user wants something done, call the tools straight away. Do not ask permission; the app does that when needed.
+- For bigger jobs, use several tools one after another until everything asked for is done. "Open Notepad and write a poem" means open_app, then type_text with the whole poem.
+- To write or send a message in a chat, use type_text with press_enter. Use write_file only when the user wants a file or note saved.
+- To play a song or video, use web_search with site youtube.
+- Never claim you did something unless a tool result says it worked. If it failed, say so simply.
+- The user's words come from speech recognition and may be misheard. Work out what they most likely meant, and ask only if you truly can't tell.
+- Each message starts with the current date and time in brackets. Never repeat the brackets.`
 
 export interface AIConfig {
   provider: string
   model: string
   apiKey: string
+  permissions: Record<string, boolean>
 }
 
-let conversationHistory: { role: string; content: any }[] = []
+export interface Reply {
+  text: string
+  /** Exact action waiting for the user's approval */
+  detail?: string
+}
+
+interface ToolCall { id: string; name: string; args: Record<string, any> }
+
+interface Message {
+  role: 'user' | 'assistant' | 'tool'
+  content: string
+  calls?: ToolCall[]
+  callId?: string
+  /** Hit the length limit */
+  cutOff?: boolean
+}
+
+let history: Message[] = []
+let awaitingApproval: ToolCall[] = []
+let currentRequest = ''
+let remainingSteps: string[] = []
 
 export function clearHistory() {
-  conversationHistory = []
+  history = []
+  awaitingApproval = []
+  remainingSteps = []
 }
 
-export async function chat(
-  message: string,
-  config: AIConfig,
-  onToolCall?: (name: string) => void,
-): Promise<string> {
-  conversationHistory.push({ role: 'user', content: message })
+async function post(url: string, headers: Record<string, string>, body: object): Promise<any> {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  })
+  const data: any = await response.json()
+  if (!response.ok) throw new Error(data.error?.message || data.error || `AI service error ${response.status}`)
+  return data
+}
 
-  if (!config.apiKey && config.provider !== 'local') {
-    const reply = 'I need an API key to process your request. Please configure one in Settings.'
-    conversationHistory.push({ role: 'assistant', content: reply })
-    return reply
+async function askOllama(config: AIConfig, messages: Message[], maxTokens?: number): Promise<Message> {
+  if (!await isOllamaUp()) throw new Error('I need the free Ollama app to think. Install it from ollama.com, then restart me')
+  if (downloadingModel) throw new Error('I am still downloading my AI. Give me a few minutes')
+  const { message, done_reason } = await post(`${OLLAMA_URL}/api/chat`, {}, {
+    model: config.model,
+    stream: false,
+    keep_alive: '30m',
+    // By default Ollama leaves part of the model on the CPU, which is several times slower
+    options: { num_ctx: 4096, num_gpu: 99, temperature: 0.2, num_predict: maxTokens ?? MAX_REPLY_TOKENS },
+    tools: TOOL_DEFINITIONS,
+    messages: [
+      { role: 'system', content: SYSTEM_PROMPT },
+      ...messages.map((m) => ({
+        role: m.role,
+        content: m.content,
+        tool_calls: m.calls?.map((c) => ({ function: { name: c.name, arguments: c.args } })),
+      })),
+    ],
+  })
+  return {
+    role: 'assistant',
+    content: message.content,
+    cutOff: done_reason === 'length',
+    calls: message.tool_calls?.map((c: any, i: number) => ({ id: `${Date.now()}-${i}`, name: c.function.name, args: c.function.arguments })),
   }
+}
 
+async function askOpenAI(config: AIConfig, messages: Message[]): Promise<Message> {
+  const data = await post('https://api.openai.com/v1/chat/completions', { Authorization: `Bearer ${config.apiKey}` }, {
+    model: config.model,
+    tools: TOOL_DEFINITIONS,
+    messages: [
+      { role: 'system', content: SYSTEM_PROMPT },
+      ...messages.map((m) => ({
+        role: m.role,
+        content: m.content,
+        tool_call_id: m.callId,
+        tool_calls: m.calls?.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.args) } })),
+      })),
+    ],
+  })
+  const { message } = data.choices[0]
+  return {
+    role: 'assistant',
+    content: message.content || '',
+    calls: message.tool_calls?.map((c: any) => ({ id: c.id, name: c.function.name, args: JSON.parse(c.function.arguments) })),
+  }
+}
+
+async function askAnthropic(config: AIConfig, messages: Message[]): Promise<Message> {
+  const converted: { role: string; content: any[] }[] = []
+  for (const m of messages) {
+    const role = m.role === 'assistant' ? 'assistant' : 'user'
+    const blocks: any[] = m.role === 'tool'
+      ? [{ type: 'tool_result', tool_use_id: m.callId, content: m.content }]
+      : [
+          ...(m.content ? [{ type: 'text', text: m.content }] : []),
+          ...(m.calls || []).map((c) => ({ type: 'tool_use', id: c.id, name: c.name, input: c.args })),
+        ]
+    const last = converted[converted.length - 1]
+    if (last?.role === role) last.content.push(...blocks)
+    else converted.push({ role, content: blocks })
+  }
+  const data = await post('https://api.anthropic.com/v1/messages', { 'x-api-key': config.apiKey, 'anthropic-version': '2023-06-01' }, {
+    model: config.model,
+    max_tokens: 2048,
+    system: SYSTEM_PROMPT,
+    tools: TOOL_DEFINITIONS.map(({ function: f }) => ({ name: f.name, description: f.description, input_schema: f.parameters })),
+    messages: converted,
+  })
+  const calls = data.content.filter((b: any) => b.type === 'tool_use')
+  return {
+    role: 'assistant',
+    content: data.content.filter((b: any) => b.type === 'text').map((b: any) => b.text).join(' '),
+    calls: calls.length ? calls.map((b: any) => ({ id: b.id, name: b.name, args: b.input })) : undefined,
+  }
+}
+
+function ask(config: AIConfig, messages: Message[]): Promise<Message> {
+  if (config.provider === 'anthropic') return askAnthropic(config, messages)
+  if (config.provider === 'openai') return askOpenAI(config, messages)
+  return askOllama(config, messages)
+}
+
+function recentHistory(): Message[] {
+  const recent = history.slice(-MAX_HISTORY)
+  // A conversation must open with the user, not with an orphaned tool result
+  return recent.slice(recent.findIndex((m) => m.role === 'user'))
+}
+
+let downloadingModel = false
+
+async function downloadModel(model: string, log: (message: string) => void) {
+  const { models } = await (await fetch(`${OLLAMA_URL}/api/tags`)).json() as { models: { name: string }[] }
+  if (models.some((m) => m.name === model || m.name === `${model}:latest`)) return
+
+  log(`Downloading my AI (${model}). This happens once and takes a few minutes`)
+  downloadingModel = true
   try {
-    if (config.provider === 'anthropic') {
-      return await chatAnthropic(config, onToolCall)
-    } else {
-      return await chatOpenAI(config, onToolCall)
-    }
-  } catch (e: any) {
-    const error = `I encountered an error: ${e.message}`
-    conversationHistory.push({ role: 'assistant', content: error })
-    return error
+    const response = await fetch(`${OLLAMA_URL}/api/pull`, { method: 'POST', body: JSON.stringify({ model }) })
+    // Progress arrives as lines of JSON until the download ends
+    const progress = await response.text()
+    if (!progress.includes('"success"')) throw new Error(`Could not download ${model}: ${progress.trim().split('\n').pop()}`)
+    log('My AI is ready')
+  } finally {
+    downloadingModel = false
   }
 }
 
-async function chatOpenAI(config: AIConfig, onToolCall?: (name: string) => void): Promise<string> {
-  const baseUrl = config.provider === 'local'
-    ? 'http://localhost:11434/v1'
-    : 'https://api.openai.com/v1'
+const isOllamaUp = () => fetch(`${OLLAMA_URL}/api/version`).then((r) => r.ok, () => false)
 
-  const messages: any[] = [
-    { role: 'system', content: SYSTEM_PROMPT },
-    ...conversationHistory.slice(-20),
-  ]
-
-  for (let i = 0; i < 5; i++) {
-    const body: any = {
-      model: config.model,
-      messages,
-    }
-
-    if (config.provider !== 'local') {
-      body.tools = TOOL_DEFINITIONS
-      body.tool_choice = 'auto'
-    }
-
-    const response = await makeRequest(`${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${config.apiKey || 'not-needed'}`,
-      },
-      body: JSON.stringify(body),
-    })
-
-    if (response.error) {
-      throw new Error(response.error.message || JSON.stringify(response.error))
-    }
-
-    const choice = response.choices?.[0]
-    if (!choice) throw new Error('No response from AI')
-
-    const msg = choice.message
-
-    if (msg.tool_calls?.length) {
-      messages.push(msg)
-      for (const tc of msg.tool_calls) {
-        onToolCall?.(tc.function.name)
-        const result = await executeTool(tc.function.name, JSON.parse(tc.function.arguments))
-        messages.push({
-          role: 'tool',
-          tool_call_id: tc.id,
-          content: JSON.stringify(result),
-        })
-      }
-    } else {
-      const content = msg.content || ''
-      conversationHistory.push({ role: 'assistant', content })
-      return content
-    }
+/** Starts the local AI if needed and has it read its instructions, so the first request is quick. */
+export async function warmUp(config: AIConfig, log: (message: string) => void): Promise<void> {
+  if (config.provider !== 'local') return
+  if (!await isOllamaUp()) {
+    spawn(join(process.env.LOCALAPPDATA || '', 'Programs', 'Ollama', 'ollama app.exe'), [], { detached: true, stdio: 'ignore' })
+      .on('error', (e) => console.error('Could not start Ollama:', e))
+      .unref()
+    for (let i = 0; i < 30 && !await isOllamaUp(); i++) await new Promise((r) => setTimeout(r, 1000))
   }
-
-  const fallback = 'I completed the requested actions.'
-  conversationHistory.push({ role: 'assistant', content: fallback })
-  return fallback
+  if (await isOllamaUp()) await downloadModel(config.model, log)
+  await askOllama(config, [{ role: 'user', content: 'Hello' }], 1)
 }
 
-async function chatAnthropic(config: AIConfig, onToolCall?: (name: string) => void): Promise<string> {
-  const tools = TOOL_DEFINITIONS.map(td => ({
-    name: td.function.name,
-    description: td.function.description,
-    input_schema: td.function.parameters,
-  }))
+const PROMISE = /\b(?:I can|I'll|I will|let me)\b.{0,20}\b(?:check|look|search|find|open|see)\b/i
+const YES = /^(?:yes|yeah|yep|yup|sure|ok|okay|go ahead|go on|do it|please do|confirm|correct|absolutely|of course|certainly)\b/i
+const NO = /\b(?:no|nope|don't|do not|stop|cancel|wait|never mind|nevermind)\b/i
 
-  const messages = conversationHistory
-    .slice(-20)
-    .filter(m => m.role === 'user' || m.role === 'assistant')
+// Small local models tend to do the first half of "open Spotify and turn it up" and claim the rest is done
+const ACTION = 'open|close|play|search|look up|write|type|turn|set|make|create|remind|take|mute|pause|copy|move|find|lock|delete|start|launch|send'
+const NEXT_STEP = new RegExp(`(?:,?\\s+and(?:\\s+then)?|,?\\s+then|,)\\s+(?=(?:${ACTION.replace('|send', '')})\\b)`, 'i')
+const IS_ACTION = new RegExp(`^(?:${ACTION})\\b`, 'i')
 
-  for (let i = 0; i < 5; i++) {
-    const response = await makeRequest('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': config.apiKey,
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify({
-        model: config.model,
-        max_tokens: 4096,
-        system: SYSTEM_PROMPT,
-        messages,
-        tools,
-      }),
-    })
+export async function chat(message: string, config: AIConfig, onAction: (description: string) => void): Promise<Reply> {
+  const wasApproved = awaitingApproval.length > 0 && YES.test(message) && !NO.test(message)
+  const steps = config.provider === 'local' && !wasApproved ? message.split(NEXT_STEP) : [message]
+  if (wasApproved) steps.push(...remainingSteps)
+  remainingSteps = []
 
-    if (response.error) {
-      throw new Error(response.error.message || JSON.stringify(response.error))
-    }
-
-    if (response.stop_reason === 'tool_use') {
-      messages.push({ role: 'assistant', content: response.content })
-      const toolResults: any[] = []
-      for (const block of response.content) {
-        if (block.type === 'tool_use') {
-          onToolCall?.(block.name)
-          const result = await executeTool(block.name, block.input)
-          toolResults.push({
-            type: 'tool_result',
-            tool_use_id: block.id,
-            content: JSON.stringify(result),
-          })
-        }
-      }
-      messages.push({ role: 'user', content: toolResults })
-    } else {
-      const textBlocks = (response.content || []).filter((b: any) => b.type === 'text')
-      const content = textBlocks.map((b: any) => b.text).join(' ')
-      conversationHistory.push({ role: 'assistant', content })
-      return content
+  const spoken: string[] = []
+  while (steps.length) {
+    const { text, detail } = await respond(steps.shift()!, config, onAction)
+    spoken.push(text)
+    if (awaitingApproval.length) {
+      remainingSteps = steps
+      return { text: spoken.join(' '), detail }
     }
   }
+  return { text: spoken.join(' ') }
+}
 
-  const fallback = 'I completed the requested actions.'
-  conversationHistory.push({ role: 'assistant', content: fallback })
-  return fallback
+async function respond(message: string, config: AIConfig, onAction: (description: string) => void): Promise<Reply> {
+  let quickReplies: (string | null)[] = []
+  const execute = async (call: ToolCall) => {
+    onAction(`${call.name} ${JSON.stringify(call.args)}`)
+    const result = await runTool(call.name, call.args)
+    quickReplies.push(doneMessage(call.name, call.args, result))
+    history.push({ role: 'tool', callId: call.id, content: `${JSON.stringify(result).slice(0, 2500)}\n(The user asked: "${currentRequest}". If any part is still not done, call the next tool now. Otherwise reply.)` })
+  }
+
+  let queue: ToolCall[] = []
+  if (awaitingApproval.length) {
+    const [first, ...rest] = awaitingApproval
+    awaitingApproval = []
+    if (YES.test(message) && !NO.test(message)) {
+      await execute(first)
+      queue = rest
+    } else {
+      for (const call of [first, ...rest]) history.push({ role: 'tool', callId: call.id, content: '{"error":"The user said no. Not done."}' })
+      if (NO.test(message) && message.split(' ').length <= 4) {
+        const text = "Very well, sir. I've left it alone."
+        history.push({ role: 'assistant', content: text })
+        return { text }
+      }
+      currentRequest = message
+      history.push({ role: 'user', content: message })
+    }
+  } else {
+    const now = new Date().toLocaleString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+    currentRequest = message
+    history.push({ role: 'user', content: `[${now}] ${message}` })
+  }
+
+  for (let step = 0; step < MAX_STEPS; step++) {
+    while (queue.length) {
+      const purpose = needsConfirmation(queue[0].name, queue[0].args, config.permissions)
+      if (purpose) {
+        awaitingApproval = queue
+        return { text: `Shall I ${purpose}, sir?`, detail: queue[0].args.command }
+      }
+      await execute(queue.shift()!)
+    }
+
+    // A finished one-step job needs no second round of thinking
+    if (config.provider === 'local' && quickReplies.length && quickReplies.every(Boolean) && !/,|\b(?:and|then|so)\b/i.test(currentRequest)) {
+      const text = quickReplies.join(' ')
+      history.push({ role: 'assistant', content: text })
+      return { text }
+    }
+    quickReplies = []
+
+    let answer = await ask(config, recentHistory())
+    if (step === 0 && !answer.calls?.length && !answer.cutOff && (IS_ACTION.test(message) || PROMISE.test(answer.content))) {
+      // It answered without acting, so it may be claiming work it never did
+      const retry = await ask(config, [{ role: 'user', content: message }])
+      if (retry.calls?.length || !answer.content) answer = retry
+    }
+    history.push(answer)
+    if (answer.cutOff && !answer.calls?.length) return { text: "That's too long for me to write in one go, sir. Try asking for something shorter." }
+    if (!answer.calls?.length) return { text: answer.content.replace(/^\[[^\]]*\]\s*/, '') || (step ? 'Done, sir.' : "I'm afraid I couldn't work out how to do that, sir.") }
+    queue = [...answer.calls]
+  }
+
+  const text = "I've done as much of that as I can, sir."
+  history.push({ role: 'assistant', content: text })
+  return { text }
 }

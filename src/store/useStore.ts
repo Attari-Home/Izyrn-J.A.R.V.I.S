@@ -27,13 +27,6 @@ export interface LogEntry {
   message: string
 }
 
-export interface ChatMessage {
-  id: string
-  role: 'user' | 'assistant'
-  content: string
-  timestamp: string
-}
-
 export interface DiagnosticStatus {
   ai: 'connected' | 'disconnected' | 'error'
   microphone: 'active' | 'inactive' | 'error'
@@ -55,13 +48,15 @@ export interface Settings {
   aiProvider: string
   aiModel: string
   apiKey: string
+  elevenlabsApiKey: string
+  elevenlabsVoiceId: string
   conversationMemory: boolean
+  alwaysSpeak: boolean
   microphoneId: string
   speakerId: string
-  voiceId: string
+  localVoice: string
   speechSpeed: number
   wakeWord: boolean
-  voiceActivation: boolean
   theme: Theme
   animationQuality: 'low' | 'medium' | 'high'
   particleDensity: number
@@ -79,10 +74,6 @@ interface JarvisStore {
   logs: LogEntry[]
   addLog: (log: Omit<LogEntry, 'id' | 'timestamp'>) => void
   clearLogs: () => void
-
-  chatMessages: ChatMessage[]
-  addChatMessage: (msg: Omit<ChatMessage, 'id' | 'timestamp'>) => void
-  clearChat: () => void
 
   diagnostics: DiagnosticStatus
   setDiagnostics: (d: Partial<DiagnosticStatus>) => void
@@ -103,16 +94,18 @@ interface JarvisStore {
 }
 
 const defaultSettings: Settings = {
-  aiProvider: 'openai',
-  aiModel: 'gpt-4',
+  aiProvider: 'local',
+  aiModel: 'qwen2.5:3b',
   apiKey: '',
+  elevenlabsApiKey: '',
+  elevenlabsVoiceId: '',
   conversationMemory: true,
+  alwaysSpeak: true,
   microphoneId: 'default',
   speakerId: 'default',
-  voiceId: '',
-  speechSpeed: 1.0,
-  wakeWord: false,
-  voiceActivation: false,
+  localVoice: 'alan',
+  speechSpeed: 1.25,
+  wakeWord: true,
   theme: 'cyan',
   animationQuality: 'high',
   particleDensity: 100,
@@ -152,16 +145,6 @@ export const useStore = create<JarvisStore>((set, get) => ({
       ].slice(0, 200),
     })),
   clearLogs: () => set({ logs: [] }),
-
-  chatMessages: [],
-  addChatMessage: (msg) =>
-    set((s) => ({
-      chatMessages: [
-        ...s.chatMessages,
-        { ...msg, id: crypto.randomUUID(), timestamp: new Date().toISOString() },
-      ],
-    })),
-  clearChat: () => set({ chatMessages: [] }),
 
   diagnostics: {
     ai: 'disconnected',

@@ -1,0 +1,52 @@
+.voice-footer {
+  position: relative;
+  z-index: 10;
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: linear-gradient(0deg, rgba(10, 22, 40, 0.95) 0%, rgba(10, 22, 40, 0.7) 100%);
+  border-top: 1px solid var(--border-color);
+}
+
+.voice-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent-dim);
+  flex-shrink: 0;
+}
+
+.voice-listening { background: var(--accent-secondary); box-shadow: 0 0 12px var(--accent-secondary); }
+.voice-thinking, .voice-executing { background: var(--accent-warning); }
+.voice-speaking { background: var(--accent); box-shadow: 0 0 12px var(--accent); }
+
+.voice-caption {
+  flex: 1;
+  text-align: center;
+  font-family: var(--font-body);
+  font-size: 16px;
+  color: var(--text-primary);
+  max-height: 72px;
+  overflow-y: auto;
+}
+
+.settings-btn {
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--border-color);
+  color: var(--text-dim);
+  transition: all 0.2s;
+  flex-shrink: 0;
+}
+
+.settings-btn:hover {
+  border-color: var(--border-glow);
+  color: var(--accent);
+  background: rgba(0, 212, 255, 0.08);
+}

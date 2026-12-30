@@ -4,6 +4,14 @@
 
 A fully functional AI desktop assistant for Windows with a futuristic Iron Man-inspired interface. JARVIS can listen to your voice, understand natural language, control your computer, launch applications, manage files, and monitor your system — all through a stunning holographic UI.
 
+## Download
+
+[**Download J.A.R.V.I.S. for Windows**](https://github.com/Izyrn/Izyrn-J.A.R.V.I.S/releases/latest/download/JARVIS-Setup.exe)
+
+It also needs the free [Ollama](https://ollama.com/download) app, which runs the AI on your PC. J.A.R.V.I.S. downloads its AI and speech models the first time it starts.
+
+Updates download by themselves and install when the app closes, so the next launch is the new version. Every push to `main` publishes one.
+
 ## Features
 
 - **Futuristic HUD Interface** — Animated AI core with particle systems, energy rings, proximity radar, and holographic panels

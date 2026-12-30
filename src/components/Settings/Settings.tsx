@@ -1,22 +1,19 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useStore, Theme } from '../../store/useStore'
-import { getVoices } from '../../services/voice'
 import { saveSettingsToBackend } from '../../services/backend'
 import './Settings.css'
 
 type Tab = 'ai' | 'voice' | 'appearance' | 'system'
 
+const DEFAULT_MODELS: Record<string, string> = {
+  local: 'qwen2.5:3b',
+  openai: 'gpt-4o',
+  anthropic: 'claude-haiku-5-5',
+}
+
 export default function Settings() {
   const { settings, updateSettings, setSettingsOpen } = useStore()
   const [tab, setTab] = useState<Tab>('ai')
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
-
-  useEffect(() => {
-    const loadVoices = () => setVoices(getVoices())
-    loadVoices()
-    speechSynthesis.addEventListener('voiceschanged', loadVoices)
-    return () => speechSynthesis.removeEventListener('voiceschanged', loadVoices)
-  }, [])
 
   const handleSave = () => {
     saveSettingsToBackend()
@@ -57,13 +54,12 @@ export default function Settings() {
               <SettingGroup label="AI Provider">
                 <select
                   value={settings.aiProvider}
-                  onChange={(e) => updateSettings({ aiProvider: e.target.value })}
+                  onChange={(e) => updateSettings({ aiProvider: e.target.value, aiModel: DEFAULT_MODELS[e.target.value] })}
                   className="setting-select"
                 >
                   <option value="openai">OpenAI</option>
                   <option value="anthropic">Anthropic</option>
-                  <option value="local">Local (Ollama)</option>
-                  <option value="custom">Custom Endpoint</option>
+                  <option value="local">On this PC (free)</option>
                 </select>
               </SettingGroup>
 
@@ -73,7 +69,7 @@ export default function Settings() {
                   value={settings.aiModel}
                   onChange={(e) => updateSettings({ aiModel: e.target.value })}
                   className="setting-input"
-                  placeholder="e.g., gpt-4, claude-sonnet-4-20250514"
+                  placeholder="qwen2.5:3b"
                 />
               </SettingGroup>
 
@@ -93,21 +89,65 @@ export default function Settings() {
                   onChange={(v) => updateSettings({ conversationMemory: v })}
                 />
               </SettingGroup>
+
+              <div className="setting-info">
+                The AI on this PC is free and private. OpenAI or Anthropic are smarter but need a paid API key.
+              </div>
             </div>
           )}
 
           {tab === 'voice' && (
             <div className="settings-section">
-              <SettingGroup label="Voice">
+              <SettingGroup label="Always Speak Responses">
+                <ToggleSwitch
+                  value={settings.alwaysSpeak}
+                  onChange={(v) => updateSettings({ alwaysSpeak: v })}
+                />
+              </SettingGroup>
+
+              <SettingGroup label="ElevenLabs API Key">
+                <input
+                  type="password"
+                  value={settings.elevenlabsApiKey}
+                  onChange={(e) => updateSettings({ elevenlabsApiKey: e.target.value })}
+                  className="setting-input"
+                  placeholder="Paste your ElevenLabs key for AI voice"
+                />
+              </SettingGroup>
+
+              <SettingGroup label="ElevenLabs Voice ID">
                 <select
-                  value={settings.voiceId}
-                  onChange={(e) => updateSettings({ voiceId: e.target.value })}
+                  value={settings.elevenlabsVoiceId}
+                  onChange={(e) => updateSettings({ elevenlabsVoiceId: e.target.value })}
                   className="setting-select"
                 >
-                  <option value="">System Default</option>
-                  {voices.map((v) => (
-                    <option key={v.voiceURI} value={v.voiceURI}>{v.name}</option>
-                  ))}
+                  <option value="">Daniel, British (Default)</option>
+                  <option value="21m00Tcm4TlvDq8ikWAM">Rachel</option>
+                  <option value="29vD33N1CtxCmqQRPOHJ">Drew</option>
+                  <option value="2EiwWnXFnvU5JabPnv8n">Clyde</option>
+                  <option value="5Q0t7uMcjvnagumLfvZi">Paul</option>
+                  <option value="AZnzlk1XvdvUeBnXmlld">Domi</option>
+                  <option value="EXAVITQu4vr4xnSDxMaL">Bella</option>
+                  <option value="ErXwobaYiN019PkySvjV">Antoni</option>
+                  <option value="MF3mGyEYCl7XYWbV9V6O">Elli</option>
+                  <option value="TxGEqnHWrfWFTfGW9XjX">Josh</option>
+                  <option value="VR6AewLTigWG4xSOukaG">Arnold</option>
+                  <option value="pNInz6obpgDQGcFmaJgB">Adam</option>
+                  <option value="yoZ06aMxZJJ28mfd3POQ">Sam</option>
+                </select>
+              </SettingGroup>
+
+              <SettingGroup label="Built-in Voice">
+                <select
+                  value={settings.localVoice}
+                  onChange={(e) => updateSettings({ localVoice: e.target.value })}
+                  className="setting-select"
+                >
+                  <option value="alan">Alan, British (Default, fastest)</option>
+                  <option value="bm_george">George, British (slower)</option>
+                  <option value="bm_lewis">Lewis, British (slower)</option>
+                  <option value="bm_daniel">Daniel, British (slower)</option>
+                  <option value="bm_fable">Fable, British (slower)</option>
                 </select>
               </SettingGroup>
 
@@ -117,28 +157,25 @@ export default function Settings() {
                     type="range"
                     min="0.5"
                     max="2"
-                    step="0.1"
+                    step="0.05"
                     value={settings.speechSpeed}
                     onChange={(e) => updateSettings({ speechSpeed: parseFloat(e.target.value) })}
                     className="setting-slider"
                   />
-                  <span className="setting-slider-value">{settings.speechSpeed.toFixed(1)}x</span>
+                  <span className="setting-slider-value">{settings.speechSpeed.toFixed(2)}x</span>
                 </div>
               </SettingGroup>
 
-              <SettingGroup label="Wake Word ('Hey Jarvis')">
+              <SettingGroup label="Start with 'Hey Jarvis'">
                 <ToggleSwitch
                   value={settings.wakeWord}
                   onChange={(v) => updateSettings({ wakeWord: v })}
                 />
               </SettingGroup>
 
-              <SettingGroup label="Voice Activation">
-                <ToggleSwitch
-                  value={settings.voiceActivation}
-                  onChange={(v) => updateSettings({ voiceActivation: v })}
-                />
-              </SettingGroup>
+              <div className="setting-info">
+                JARVIS is always listening and replies when you pause. The built-in voice is free and works offline. An ElevenLabs key (starts with sk_) is optional.
+              </div>
             </div>
           )}
 
@@ -190,7 +227,7 @@ export default function Settings() {
 
           {tab === 'system' && (
             <div className="settings-section">
-              <SettingGroup label="Permissions">
+              <SettingGroup label="Allowed without asking (when off, JARVIS asks first)">
                 <div className="permissions-grid">
                   {Object.entries(settings.permissions).map(([key, value]) => (
                     <div key={key} className="permission-row">

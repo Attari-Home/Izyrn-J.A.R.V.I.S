@@ -7,7 +7,9 @@ import {
   openFolder, listFiles, searchFiles, createFolder,
   renameFile, moveFile, copyFile, findLargestFiles, expandPath,
 } from './services/file-manager'
-import { chat, clearHistory, AIConfig } from './services/ai-service'
+import { chat, clearHistory, warmUp, AIConfig } from './services/ai-service'
+import { checkForUpdates } from './services/updater'
+import { detectVoice, loadSpeechModel, synthesize, transcribe } from './services/speech'
 
 let mainWindow: BrowserWindow | null = null
 let vitalsTimer: ReturnType<typeof setInterval> | null = null
@@ -33,9 +35,10 @@ function saveSettings(settings: Record<string, any>) {
 
 function getAIConfig(settings: Record<string, any>): AIConfig {
   return {
-    provider: settings.aiProvider || 'openai',
-    model: settings.aiModel || 'gpt-4',
+    provider: settings.aiProvider || 'local',
+    model: settings.aiModel || 'qwen2.5:3b',
     apiKey: settings.apiKey || '',
+    permissions: settings.permissions || { modifyFiles: false, controlWindows: false },
   }
 }
 
@@ -54,7 +57,7 @@ function createWindow() {
       nodeIntegration: false,
       webSecurity: true,
     },
-    icon: join(__dirname, '..', 'public', 'icon.ico'),
+    icon: join(__dirname, '..', isDev ? 'public' : 'dist', 'icon.png'),
     show: false,
   })
 
@@ -63,6 +66,11 @@ function createWindow() {
   } else {
     mainWindow.loadFile(join(__dirname, '..', 'dist', 'index.html'))
   }
+
+  mainWindow.webContents.session.setPermissionRequestHandler((_webContents, _permission, callback) => {
+    callback(true)
+  })
+  mainWindow.webContents.session.setPermissionCheckHandler(() => true)
 
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show()
@@ -82,7 +90,7 @@ function startVitalsLoop() {
     } catch (e) {
       console.error('Vitals error:', e)
     }
-  }, 2000)
+  }, 4000)
 }
 
 // Window controls
@@ -171,13 +179,12 @@ ipcMain.handle('ai-chat', async (_event, message: string) => {
   mainWindow?.webContents.send('ai-state', 'thinking')
 
   try {
-    const response = await chat(message, config, (toolName) => {
+    const response = await chat(message, config, (action) => {
       mainWindow?.webContents.send('ai-state', 'executing')
-      mainWindow?.webContents.send('task-log', { type: 'task', message: `Executing: ${toolName}` })
+      mainWindow?.webContents.send('task-log', { type: 'task', message: action })
     })
 
-    mainWindow?.webContents.send('ai-state', 'speaking')
-    return { success: true, content: response }
+    return { success: true, ...response }
   } catch (e: any) {
     mainWindow?.webContents.send('ai-state', 'idle')
     return { success: false, error: e.message }
@@ -199,15 +206,74 @@ ipcMain.handle('save-settings', (_event, settings: Record<string, any>) => {
   return { success: true }
 })
 
+// ElevenLabs TTS
+ipcMain.handle('elevenlabs-tts', async (_event, text: string, apiKey: string, voiceId?: string) => {
+  const { net } = require('electron')
+  const voice = voiceId || 'onwK4e9ZLuTAKqWW03F9' // Daniel, British
+  return new Promise((resolve, reject) => {
+    const req = net.request({
+      url: `https://api.elevenlabs.io/v1/text-to-speech/${voice}`,
+      method: 'POST',
+    })
+    req.setHeader('Content-Type', 'application/json')
+    req.setHeader('xi-api-key', apiKey)
+    const chunks: Buffer[] = []
+    req.on('response', (response: any) => {
+      if (response.statusCode !== 200) {
+        let errData = ''
+        response.on('data', (c: Buffer) => { errData += c.toString() })
+        response.on('end', () => reject(new Error(`ElevenLabs error ${response.statusCode}: ${errData.slice(0, 200)}`)))
+        return
+      }
+      response.on('data', (chunk: Buffer) => chunks.push(chunk))
+      response.on('end', () => {
+        const buffer = Buffer.concat(chunks)
+        resolve(buffer.toString('base64'))
+      })
+    })
+    req.on('error', reject)
+    req.write(JSON.stringify({
+      text,
+      model_id: 'eleven_multilingual_v2',
+      voice_settings: { stability: 0.5, similarity_boost: 0.75 },
+    }))
+    req.end()
+  })
+})
+
+// Local voice
+ipcMain.handle('local-tts', (_event, text: string, voice: string, speed: number) => synthesize(text, voice, speed))
+
+// Speech-to-text
+ipcMain.handle('speech-to-text', (_event, samples: Float32Array) => transcribe(samples))
+ipcMain.handle('detect-voice', (_event, samples: Float32Array) => detectVoice(samples))
+
 // Emergency stop
 ipcMain.on('emergency-stop', () => {
   clearHistory()
   mainWindow?.webContents.send('ai-state', 'idle')
 })
 
+// Two copies would both listen and answer
+if (!app.requestSingleInstanceLock()) app.exit()
+app.on('second-instance', () => {
+  if (mainWindow?.isMinimized()) mainWindow.restore()
+  mainWindow?.focus()
+})
+
+const log = (message: string) => mainWindow?.webContents.send('task-log', { type: 'system', message })
+
 app.whenReady().then(() => {
   createWindow()
   startVitalsLoop()
+  if (app.isPackaged) mainWindow!.webContents.once('did-finish-load', () => checkForUpdates(log))
+  warmUp(getAIConfig(loadSettings()), log).catch((e) => console.error('AI failed to start:', e))
+  loadSpeechModel()
+    .then(() => {
+      const { localVoice = 'alan', speechSpeed = 1.25 } = loadSettings()
+      return synthesize('Yes, sir?', localVoice, speechSpeed)
+    })
+    .catch((e) => console.error('Speech models failed to load:', e))
 })
 
 app.on('window-all-closed', () => {

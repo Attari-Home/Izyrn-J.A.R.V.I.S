@@ -1,148 +1,224 @@
-let recognition: any = null
-let audioContext: AudioContext | null = null
-let analyser: AnalyserNode | null = null
-let mediaStream: MediaStream | null = null
-let levelInterval: ReturnType<typeof setInterval> | null = null
+import type { Settings } from '../store/useStore'
 
-export async function startListening(
-  wakeWord: boolean,
-  onAudioLevel?: (level: number) => void,
-): Promise<string> {
-  const SpeechRecognition =
-    (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+const SAMPLE_RATE = 16000
+const CHUNK = 1024
+const CHUNK_MS = (CHUNK / SAMPLE_RATE) * 1000
+const PRE_ROLL_CHUNKS = Math.ceil(640 / CHUNK_MS)
+const END_SILENCE_CHUNKS = Math.ceil(900 / CHUNK_MS)
+const MAX_CHUNKS = Math.floor(28000 / CHUNK_MS)
+const TAIL_CHUNKS = Math.ceil(300 / CHUNK_MS)
+const SPEECH_START_CHUNKS = 2
+// Speech has to be clear to start a sentence, but may trail off without ending it
+const START_PROBABILITY = 0.5
+const CONTINUE_PROBABILITY = 0.35
+// The user is nearer the microphone than a TV or other people, so loudness tells them apart
+const BACKGROUND_CHUNKS = Math.ceil(15000 / CHUNK_MS)
+const ABOVE_BACKGROUND = 2
+const SAME_SPEAKER = 0.25
+const NEARER_SPEAKER = 3
+const NEARER_SPEAKER_AFTER_CHUNKS = Math.ceil(1500 / CHUNK_MS)
+const TARGET_PEAK = 0.7
+const MAX_GAIN = 20
+const ECHO_TAIL_MS = 200
 
-  if (!SpeechRecognition) {
-    throw new Error('Speech recognition not supported in this browser')
-  }
+interface ListenerCallbacks {
+  onLevel: (level: number) => void
+  onSpeechStart: () => void
+  onUtterance: (samples: Float32Array, startedAt: number) => Promise<void>
+  onDisconnect: () => void
+}
 
-  try {
-    mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true })
-  } catch {
-    throw new Error('Microphone access denied')
-  }
+let deafUntil = 0
+let userTalking = false
+let pendingUtterances = 0
+let talkingLoudness = 0
+let queuedLoudness = 0
+let handledLoudness = 0
 
-  if (onAudioLevel) {
-    audioContext = new AudioContext()
-    analyser = audioContext.createAnalyser()
-    const source = audioContext.createMediaStreamSource(mediaStream)
-    source.connect(analyser)
-    analyser.fftSize = 256
-    const dataArray = new Uint8Array(analyser.frequencyBinCount)
+/** True if the speaker being handled has carried on talking (quieter background voices don't count). */
+export function hasMoreSpeech(): boolean {
+  const loudness = userTalking ? talkingLoudness : pendingUtterances > 1 ? queuedLoudness : 0
+  return loudness > handledLoudness * 0.4
+}
 
-    levelInterval = setInterval(() => {
-      analyser!.getByteFrequencyData(dataArray)
-      let sum = 0
-      for (let i = 0; i < dataArray.length; i++) sum += dataArray[i]
-      const avg = sum / dataArray.length / 255
-      onAudioLevel(avg)
-    }, 50)
-  }
-
-  return new Promise((resolve, reject) => {
-    recognition = new SpeechRecognition()
-    recognition.lang = 'en-US'
-    recognition.interimResults = false
-    recognition.continuous = false
-    recognition.maxAlternatives = 1
-
-    recognition.onresult = (event: any) => {
-      let transcript = event.results[0][0].transcript.trim()
-      if (wakeWord) {
-        const lower = transcript.toLowerCase()
-        if (lower.startsWith('hey jarvis')) {
-          transcript = transcript.substring(10).trim()
-        } else if (lower.startsWith('jarvis')) {
-          transcript = transcript.substring(6).trim()
-        }
-      }
-      cleanup()
-      resolve(transcript)
-    }
-
-    recognition.onerror = (event: any) => {
-      cleanup()
-      if (event.error === 'no-speech') {
-        resolve('')
-      } else {
-        reject(new Error(`Speech recognition error: ${event.error}`))
-      }
-    }
-
-    recognition.onend = () => {
-      cleanup()
-      resolve('')
-    }
-
-    recognition.start()
+/** Listens continuously, except while JARVIS is talking so it never hears itself. */
+export async function openMicrophone(callbacks: ListenerCallbacks): Promise<() => void> {
+  const { detectVoice } = window.electronAPI!
+  await detectVoice(new Float32Array(CHUNK)) // loads the detector, or fails before the microphone opens
+  const stream = await navigator.mediaDevices.getUserMedia({
+    // Automatic gain would turn up background voices whenever the user pauses
+    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: false },
   })
+  const context = new AudioContext({ sampleRate: SAMPLE_RATE })
+  const source = context.createMediaStreamSource(stream)
+  const processor = context.createScriptProcessor(CHUNK, 1, 1)
+
+  let chunks: Float32Array[] = []
+  let recentLevels: number[] = []
+  let voiced = 0
+  let silent = 0
+  let startedAt = 0
+  let queue = Promise.resolve()
+  let shownLevel = 0
+
+  const reset = () => { chunks = []; voiced = 0; silent = 0; userTalking = false; talkingLoudness = 0 }
+
+  const showLevel = (level: number) => {
+    if (Math.abs(level - shownLevel) < 0.03 && level !== 0) return
+    if (level === shownLevel) return
+    shownLevel = level
+    callbacks.onLevel(level)
+  }
+
+  const hear = (chunk: Float32Array, probability: number) => {
+    if (Date.now() < deafUntil) {
+      reset()
+      showLevel(0)
+      return
+    }
+    const rms = Math.sqrt(chunk.reduce((sum, v) => sum + v * v, 0) / CHUNK)
+    recentLevels = [...recentLevels, rms].slice(-BACKGROUND_CHUNKS)
+    const background = [...recentLevels].sort((a, b) => a - b)[recentLevels.length >> 1]
+    const lastThree = recentLevels.slice(-3)
+    const loudness = lastThree.reduce((sum, v) => sum + v, 0) / lastThree.length
+    const isVoice = userTalking
+      ? probability > CONTINUE_PROBABILITY && rms > talkingLoudness * SAME_SPEAKER
+      : probability > START_PROBABILITY && rms > background * ABOVE_BACKGROUND
+    showLevel(isVoice ? Math.min(1, rms * 12) : 0)
+
+    chunks.push(chunk)
+    if (!userTalking) {
+      voiced = isVoice ? voiced + 1 : Math.max(0, voiced - 1)
+      if (chunks.length > PRE_ROLL_CHUNKS) chunks.shift()
+      if (voiced < SPEECH_START_CHUNKS) return
+      userTalking = true
+      startedAt = Date.now()
+      callbacks.onSpeechStart()
+    }
+
+    // Someone much nearer started talking over a background voice: listen to them instead
+    if (isVoice && loudness > talkingLoudness * NEARER_SPEAKER && chunks.length > PRE_ROLL_CHUNKS + NEARER_SPEAKER_AFTER_CHUNKS) {
+      chunks = chunks.slice(-PRE_ROLL_CHUNKS)
+      startedAt = Date.now()
+    }
+    if (isVoice) talkingLoudness = Math.max(talkingLoudness, loudness)
+    silent = isVoice ? 0 : silent + 1
+    if (silent < END_SILENCE_CHUNKS && chunks.length < MAX_CHUNKS) return
+
+    // Drop most of the closing pause: a background voice may be talking in it
+    chunks = chunks.slice(0, chunks.length - Math.max(0, silent - TAIL_CHUNKS))
+    const samples = new Float32Array(chunks.length * CHUNK)
+    chunks.forEach((c, i) => samples.set(c, i * CHUNK))
+    // Quiet voices are transcribed better when brought up to a normal level
+    const peak = samples.reduce((max, v) => Math.max(max, Math.abs(v)), 0)
+    const gain = Math.min(MAX_GAIN, TARGET_PEAK / (peak || 1))
+    samples.forEach((v, i) => { samples[i] = v * gain })
+    const utteranceStart = startedAt
+    const utteranceLoudness = queuedLoudness = talkingLoudness
+    reset()
+    showLevel(0)
+    pendingUtterances++
+    queue = queue.then(() => {
+      handledLoudness = utteranceLoudness
+      return callbacks.onUtterance(samples, utteranceStart)
+    }).finally(() => { pendingUtterances-- })
+  }
+  let closed = false
+  processor.onaudioprocess = (event) => {
+    const chunk = new Float32Array(event.inputBuffer.getChannelData(0))
+    detectVoice(chunk).then(
+      (probability) => { if (!closed) hear(chunk, probability) },
+      () => { if (!closed) callbacks.onDisconnect() },
+    )
+  }
+  source.connect(processor)
+  processor.connect(context.destination)
+  stream.getAudioTracks()[0].onended = callbacks.onDisconnect
+
+  return () => {
+    closed = true
+    reset()
+    processor.onaudioprocess = null
+    stream.getTracks().forEach((t) => t.stop())
+    context.close()
+  }
 }
 
-export function stopListening() {
-  if (recognition) {
-    try { recognition.stop() } catch {}
-    recognition = null
-  }
-  cleanup()
+// Includes the ways the recogniser commonly mishears the name
+const NAME = '(?:jarvis|jarvis\'s|jervis|javis|jarvus|jarvi|jarves|jarviz|charvis|travis|jess)'
+// "Jarvis" opening the sentence, or "hey Jarvis" anywhere in it (someone may already be talking)
+const WAKE_WORD = new RegExp(`^${NAME}\\b[,.!?\\s]*|^.*?\\b(?:hey|hi|hello|ok|okay|yo)[,.!\\s]+${NAME}\\b[,.!?\\s]*`, 'i')
+const YOUTUBE = /\b(open|open up|launch|start|go to|on|search) you[\s-]?(?:too|to|two|tube)\b/gi
+const POLITE_START = /^(?:(?:please|can you|could you|would you|will you|i want you to|i need you to|go ahead and)[,\s]+)+/i
+const POLITE_END = /[,\s]+(?:please|for me|thanks|thank you)$/i
+
+export function parseSpeech(raw: string): { text: string; command: string; addressed: boolean } {
+  // The recogniser marks non-speech sounds as [MUSIC], (coughing), etc.
+  const text = raw.replace(/\[[^\]]*\]|\([^)]*\)/g, '').replace(YOUTUBE, '$1 YouTube').replace(/[.!?\s]+$/, '').trim()
+  const command = text.replace(WAKE_WORD, '').replace(POLITE_START, '').replace(POLITE_END, '')
+  return { text, command, addressed: WAKE_WORD.test(text) }
 }
 
-function cleanup() {
-  if (levelInterval) {
-    clearInterval(levelInterval)
-    levelInterval = null
-  }
-  if (audioContext) {
-    audioContext.close()
-    audioContext = null
-    analyser = null
-  }
-  if (mediaStream) {
-    mediaStream.getTracks().forEach((t) => t.stop())
-    mediaStream = null
-  }
-}
+let playback: AudioContext | null = null
+let currentSource: AudioBufferSourceNode | null = null
+let speechId = 0
 
-let currentUtterance: SpeechSynthesisUtterance | null = null
-
-export function speak(text: string, voiceId?: string, speed = 1.0): Promise<void> {
+function play(buffer: AudioBuffer): Promise<void> {
+  deafUntil = Infinity
   return new Promise((resolve) => {
-    cancelSpeech()
-
-    const utterance = new SpeechSynthesisUtterance(text)
-    utterance.rate = speed
-    utterance.pitch = 0.9
-    utterance.volume = 1.0
-
-    if (voiceId) {
-      const voices = speechSynthesis.getVoices()
-      const voice = voices.find((v) => v.voiceURI === voiceId)
-      if (voice) utterance.voice = voice
-    } else {
-      const voices = speechSynthesis.getVoices()
-      const preferred = voices.find(
-        (v) => v.lang.startsWith('en') && v.name.toLowerCase().includes('male'),
-      ) || voices.find((v) => v.lang.startsWith('en'))
-      if (preferred) utterance.voice = preferred
-    }
-
-    utterance.onend = () => {
-      currentUtterance = null
+    currentSource = playback!.createBufferSource()
+    currentSource.buffer = buffer
+    currentSource.connect(playback!.destination)
+    currentSource.onended = () => {
+      deafUntil = Date.now() + ECHO_TAIL_MS
       resolve()
     }
-    utterance.onerror = () => {
-      currentUtterance = null
-      resolve()
-    }
-
-    currentUtterance = utterance
-    speechSynthesis.speak(utterance)
+    currentSource.start()
   })
+}
+
+export async function speak(text: string, settings: Settings): Promise<void> {
+  cancelSpeech()
+  const id = speechId
+  const api = window.electronAPI
+  const spoken = text.replace(/https?:\/\/\S+/g, '').replace(/[•*"`]/g, '').trim()
+  if (!api || !spoken) return
+  playback ??= new AudioContext()
+
+  if (settings.elevenlabsApiKey.startsWith('sk_')) {
+    try {
+      const base64 = await api.elevenlabsTTS(spoken, settings.elevenlabsApiKey, settings.elevenlabsVoiceId || undefined)
+      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
+      const buffer = await playback.decodeAudioData(bytes.buffer)
+      if (id === speechId) await play(buffer)
+      return
+    } catch (e) {
+      console.error('ElevenLabs failed, using the local voice:', e)
+    }
+  }
+
+  const synthesize = async (sentence: string) => {
+    const { samples, sampleRate } = await api.localTTS(sentence, settings.localVoice, settings.speechSpeed)
+    const buffer = playback!.createBuffer(1, samples.length, sampleRate)
+    buffer.getChannelData(0).set(samples)
+    return buffer
+  }
+
+  const sentences = spoken.split(/(?<=[.!?])\s+|\n+/).filter((s) => /\w/.test(s))
+  let next = sentences.length ? synthesize(sentences[0]) : null
+  for (let i = 0; next; i++) {
+    const buffer = await next
+    if (id !== speechId) return
+    // Prepare the following sentence while this one plays, so there is no gap
+    next = i + 1 < sentences.length ? synthesize(sentences[i + 1]) : null
+    next?.catch(() => {})
+    await play(buffer)
+    if (id !== speechId) return
+  }
 }
 
 export function cancelSpeech() {
-  speechSynthesis.cancel()
-  currentUtterance = null
-}
-
-export function getVoices(): SpeechSynthesisVoice[] {
-  return speechSynthesis.getVoices().filter((v) => v.lang.startsWith('en'))
+  speechId++
+  currentSource?.stop()
+  currentSource = null
 }

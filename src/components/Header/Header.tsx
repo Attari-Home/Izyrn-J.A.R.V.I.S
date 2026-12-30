@@ -1,6 +1,9 @@
 import { useState, useEffect } from 'react'
 import { useStore } from '../../store/useStore'
+import { cancelSpeech } from '../../services/voice'
 import './Header.css'
+
+const DOWNLOAD_URL = 'https://github.com/Izyrn/Izyrn-J.A.R.V.I.S/releases/latest/download/JARVIS-Setup.exe'
 
 export default function Header() {
   const { aiState, backendConnected, diagnostics, emergencyStop } = useStore()
@@ -72,14 +75,14 @@ export default function Header() {
 
         <button
           className="emergency-stop"
-          onClick={emergencyStop}
+          onClick={() => { cancelSpeech(); emergencyStop() }}
           title="Emergency Stop"
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
           STOP
         </button>
 
-        <div className="window-controls" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+        {window.electronAPI ? <div className="window-controls" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
           <button onClick={() => window.electronAPI?.minimize()} className="win-btn win-minimize">
             <svg viewBox="0 0 12 12"><rect y="5" width="12" height="2" rx="1" /></svg>
           </button>
@@ -92,7 +95,10 @@ export default function Header() {
               <line x1="10" y1="2" x2="2" y2="10" strokeWidth="1.5" strokeLinecap="round" />
             </svg>
           </button>
-        </div>
+        </div> : <a className="download-btn" href={DOWNLOAD_URL} title="Download J.A.R.V.I.S. for Windows">
+          <svg viewBox="0 0 12 12"><path d="M6 1v6.5M3 5l3 3 3-3M1.5 11h9" /></svg>
+          DOWNLOAD
+        </a>}
       </div>
     </header>
   )

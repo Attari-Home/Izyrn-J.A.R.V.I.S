@@ -5,7 +5,7 @@ import Header from './components/Header/Header'
 import LeftSidebar from './components/LeftSidebar/LeftSidebar'
 import AICore from './components/AICore/AICore'
 import RightSidebar from './components/RightSidebar/RightSidebar'
-import CommandInput from './components/CommandInput/CommandInput'
+import VoiceControl from './components/VoiceControl/VoiceControl'
 import Settings from './components/Settings/Settings'
 import './App.css'
 
@@ -34,7 +34,7 @@ export default function App() {
         <AICore />
         <RightSidebar />
       </main>
-      <CommandInput />
+      <VoiceControl />
       {settingsOpen && <Settings />}
     </div>
   )

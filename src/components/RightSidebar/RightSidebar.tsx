@@ -32,8 +32,16 @@ function ProximityRadar() {
     }
     resize()
 
-    function draw() {
-      timeRef.current += 0.016
+    const TARGET_FPS = 30
+    const FRAME_INTERVAL = 1000 / TARGET_FPS
+    let lastFrameTime = 0
+
+    function draw(timestamp: number) {
+      animRef.current = requestAnimationFrame(draw)
+      if (timestamp - lastFrameTime < FRAME_INTERVAL) return
+      const dt = (timestamp - lastFrameTime) / 1000 || 0.033
+      lastFrameTime = timestamp
+      timeRef.current += dt
       const t = timeRef.current
       const rect = canvas!.getBoundingClientRect()
       const w = rect.width
@@ -112,7 +120,6 @@ function ProximityRadar() {
       ctx.arc(cx, cy, 2.5, 0, Math.PI * 2)
       ctx.fill()
 
-      animRef.current = requestAnimationFrame(draw)
     }
 
     animRef.current = requestAnimationFrame(draw)

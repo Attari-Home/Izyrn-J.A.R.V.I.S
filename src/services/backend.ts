@@ -1,15 +1,6 @@
 import { useStore } from '../store/useStore'
 import type { AIState } from '../store/useStore'
 
-const DEMO_RESPONSES: Record<string, string> = {
-  default: 'I\'m running in demo mode. For full functionality, run J.A.R.V.I.S. as a desktop app with Electron.',
-  hello: 'Hello! I\'m J.A.R.V.I.S., your personal AI assistant. How can I help you today?',
-  hi: 'Good day. I\'m at your service. What would you like me to do?',
-  'how are you': 'All systems are nominal. Running at peak efficiency, as always.',
-  help: 'I can launch applications, manage files, monitor your system, and have conversations. Try asking me to open an app or check system stats.',
-  status: 'All systems operational. CPU, memory, and network are within normal parameters.',
-}
-
 function startDemoMode() {
   const store = useStore.getState()
   store.setBackendConnected(true)
@@ -88,56 +79,24 @@ export function initBackendListeners() {
   api.loadSettings().then((saved) => {
     if (saved && Object.keys(saved).length > 0) {
       useStore.getState().updateSettings(saved)
-      const hasKey = !!saved.apiKey
-      useStore.getState().setDiagnostics({ ai: hasKey ? 'connected' : 'disconnected' })
     }
+    updateAIStatus()
   }).catch(() => {})
 }
 
-export async function sendChatMessage(message: string): Promise<string> {
-  const store = useStore.getState()
-  store.addChatMessage({ role: 'user', content: message })
-  store.addLog({ type: 'command', message })
+export async function sendCommand(message: string): Promise<{ text: string; detail?: string }> {
+  const { addLog } = useStore.getState()
+  addLog({ type: 'command', message })
+  const result = await window.electronAPI!.aiChat(message)
+  if (!result.success) throw new Error(result.error)
+  addLog({ type: 'info', message: result.text! })
+  return { text: result.text!, detail: result.detail }
+}
 
-  const api = window.electronAPI
-  if (!api) {
-    store.setAIState('thinking')
-    await new Promise((r) => setTimeout(r, 800 + Math.random() * 1200))
-
-    const lower = message.toLowerCase().trim()
-    let response = DEMO_RESPONSES.default
-    for (const [key, val] of Object.entries(DEMO_RESPONSES)) {
-      if (lower.includes(key)) { response = val; break }
-    }
-
-    store.addChatMessage({ role: 'assistant', content: response })
-    store.setAIState('speaking')
-    store.addLog({ type: 'task', message: 'Response generated' })
-    setTimeout(() => useStore.getState().setAIState('idle'), 2500)
-    return response
-  }
-
-  store.setAIState('thinking')
-
-  try {
-    const result = await api.aiChat(message)
-    if (result.success && result.content) {
-      store.addChatMessage({ role: 'assistant', content: result.content })
-      store.setAIState('speaking')
-      setTimeout(() => useStore.getState().setAIState('idle'), 2000)
-      return result.content
-    } else {
-      const error = result.error || 'Unknown error'
-      store.addChatMessage({ role: 'assistant', content: error })
-      store.setAIState('idle')
-      store.addLog({ type: 'error', message: error })
-      return error
-    }
-  } catch (e: any) {
-    store.setAIState('idle')
-    store.addLog({ type: 'error', message: e.message })
-    return e.message
-  }
+function updateAIStatus() {
+  const { settings, setDiagnostics } = useStore.getState()
+  const ready = settings.aiProvider === 'local' || !!settings.apiKey
+  setDiagnostics({ ai: ready ? 'connected' : 'disconnected' })
 }
 
 export async function saveSettingsToBackend() {
@@ -146,6 +105,5 @@ export async function saveSettingsToBackend() {
 
   const settings = useStore.getState().settings
   await api.saveSettings(settings)
-  const hasKey = !!settings.apiKey
-  useStore.getState().setDiagnostics({ ai: hasKey ? 'connected' : 'disconnected' })
+  updateAIStatus()
 }

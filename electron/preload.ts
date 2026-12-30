@@ -32,6 +32,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
   aiChat: (message: string) => ipcRenderer.invoke('ai-chat', message),
   aiClearHistory: () => ipcRenderer.invoke('ai-clear-history'),
 
+  // ElevenLabs TTS
+  elevenlabsTTS: (text: string, apiKey: string, voiceId?: string) =>
+    ipcRenderer.invoke('elevenlabs-tts', text, apiKey, voiceId),
+
+  // Local voice
+  localTTS: (text: string, voice: string, speed: number) =>
+    ipcRenderer.invoke('local-tts', text, voice, speed),
+
+  // Hearing (runs on this PC)
+  speechToText: (samples: Float32Array) =>
+    ipcRenderer.invoke('speech-to-text', samples),
+  detectVoice: (samples: Float32Array) =>
+    ipcRenderer.invoke('detect-voice', samples),
+
   // Settings
   loadSettings: () => ipcRenderer.invoke('load-settings'),
   saveSettings: (settings: any) => ipcRenderer.invoke('save-settings', settings),
@@ -45,6 +59,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   onAIState: (callback: (state: string) => void) => {
     ipcRenderer.on('ai-state', (_event, state) => callback(state))
+  },
+  onAnnounce: (callback: (text: string) => void) => {
+    const listener = (_event: unknown, text: string) => callback(text)
+    ipcRenderer.on('announce', listener)
+    return () => { ipcRenderer.removeListener('announce', listener) }
   },
   onTaskLog: (callback: (log: any) => void) => {
     ipcRenderer.on('task-log', (_event, log) => callback(log))

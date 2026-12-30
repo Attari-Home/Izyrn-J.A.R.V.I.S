@@ -13,7 +13,7 @@ const SAFE_ROOTS = [
   join(homedir(), 'Music'),
 ]
 
-function isSafePath(path: string): boolean {
+export function isSafePath(path: string): boolean {
   const resolved = resolve(path)
   return SAFE_ROOTS.some(root => resolved === root || resolved.startsWith(root + '\\') || resolved.startsWith(root + '/'))
 }

@@ -1,0 +1,43 @@
+# Every push to main publishes a new version: installed apps update themselves and the website is refreshed.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm version "1.1.${{ github.run_number }}" --no-git-tag-version
+      - run: npm run build
+      - name: Publish the app
+        run: |
+          gh release create "v1.1.${{ github.run_number }}" --target "$GITHUB_SHA" --title "J.A.R.V.I.S. 1.1.${{ github.run_number }}" --generate-notes \
+            release/JARVIS-Setup.exe release/JARVIS-Setup.exe.blockmap release/latest.yml
+      - name: Publish the website
+        run: |
+          cd dist
+          touch .nojekyll
+          git init -q -b gh-pages
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "deploy: ${GITHUB_SHA::7}"
+          git -c core.autocrlf=false push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages

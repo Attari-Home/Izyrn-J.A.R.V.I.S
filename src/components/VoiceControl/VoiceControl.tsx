@@ -1,0 +1,139 @@
+import { useEffect, useRef, useState } from 'react'
+import { useStore } from '../../store/useStore'
+import { sendCommand } from '../../services/backend'
+import { cancelSpeech, hasMoreSpeech, openMicrophone, parseSpeech, speak } from '../../services/voice'
+import './VoiceControl.css'
+
+// After JARVIS replies, the user can carry on without the wake word for this long
+const FOLLOW_UP_MS = 12000
+
+export default function VoiceControl() {
+  const aiState = useStore((s) => s.aiState)
+  const wakeWord = useStore((s) => s.settings.wakeWord)
+  const micAllowed = useStore((s) => s.settings.permissions.microphone)
+  const setSettingsOpen = useStore((s) => s.setSettingsOpen)
+  const [caption, setCaption] = useState('')
+  const followUpUntil = useRef(0)
+  const unfinished = useRef<{ text: string; startedAt: number } | null>(null)
+
+  const reply = async (text: string, detail?: string) => {
+    const { settings, setAIState } = useStore.getState()
+    setCaption(detail ? `${text}  [ ${detail} ]` : text)
+    if (settings.alwaysSpeak) {
+      setAIState('speaking')
+      await speak(text, settings)
+    }
+    followUpUntil.current = Date.now() + FOLLOW_UP_MS
+  }
+
+  const handleUtterance = async (samples: Float32Array, startedAt: number) => {
+    const { settings, setAIState, addLog } = useStore.getState()
+    try {
+      setAIState('thinking')
+      const heard = parseSpeech(await window.electronAPI!.speechToText(samples)).text
+      const earlier = unfinished.current
+      unfinished.current = null
+      const { text, command, addressed } = parseSpeech([earlier?.text, heard].filter(Boolean).join(' '))
+      if (!text) return
+      startedAt = earlier?.startedAt ?? startedAt
+
+      // They paused and carried on: wait, and treat it all as one sentence
+      if (hasMoreSpeech()) {
+        unfinished.current = { text, startedAt }
+        return
+      }
+
+      if (settings.wakeWord && !addressed && startedAt > followUpUntil.current) {
+        setCaption(`Heard "${text}". Say "Hey Jarvis" first.`)
+        return
+      }
+      followUpUntil.current = 0
+
+      if (!command) {
+        await reply('Yes, sir?')
+        return
+      }
+
+      setCaption(`"${command}"`)
+      const { text: answer, detail } = await sendCommand(command)
+      await reply(answer, detail)
+    } catch (e: any) {
+      addLog({ type: 'error', message: `Voice: ${e.message}` })
+      setCaption(`Voice error: ${e.message}`)
+    } finally {
+      setAIState('idle')
+    }
+  }
+
+  useEffect(() => {
+    const { setDiagnostics, setAIState, setAudioLevel, addLog } = useStore.getState()
+    if (!window.electronAPI || !micAllowed) {
+      setDiagnostics({ microphone: 'inactive' })
+      return
+    }
+
+    let disposed = false
+    let close: (() => void) | null = null
+    let retry: ReturnType<typeof setTimeout> | undefined
+
+    const connect = async () => {
+      try {
+        const opened = await openMicrophone({
+          onLevel: setAudioLevel,
+          onSpeechStart: () => setAIState('listening'),
+          onUtterance: handleUtterance,
+          onDisconnect: () => {
+            close?.()
+            close = null
+            setDiagnostics({ microphone: 'error' })
+            addLog({ type: 'error', message: 'Microphone disconnected' })
+            retry = setTimeout(connect, 3000)
+          },
+        })
+        if (disposed) return opened()
+        close = opened
+        setDiagnostics({ microphone: 'active' })
+        setCaption('')
+      } catch (e: any) {
+        if (disposed) return
+        setDiagnostics({ microphone: 'error' })
+        setCaption(e.name === 'NotFoundError' ? 'No microphone found. Plug one in.' : `Microphone unavailable: ${e.message}`)
+        retry = setTimeout(connect, 3000)
+      }
+    }
+    connect()
+
+    return () => {
+      disposed = true
+      clearTimeout(retry)
+      close?.()
+      cancelSpeech()
+    }
+  }, [micAllowed])
+
+  useEffect(() => window.electronAPI?.onAnnounce(async (text) => {
+    await reply(text)
+    useStore.getState().setAIState('idle')
+  }), [])
+
+  const hint = !window.electronAPI
+    ? 'This is a preview. Download the app to talk to me'
+    : !micAllowed
+    ? 'Microphone is turned off in Settings'
+    : wakeWord
+      ? 'Say "Hey Jarvis" and talk to me'
+      : 'Just speak. I\'m listening'
+
+  return (
+    <footer className="voice-footer">
+      <span className={`voice-dot voice-${aiState}`} />
+      <span className="voice-caption">{caption || hint}</span>
+      <button className="settings-btn" onClick={() => setSettingsOpen(true)} title="Settings">
+        <svg viewBox="0 0 24 24" width="16" height="16">
+          <circle cx="12" cy="12" r="3" stroke="currentColor" fill="none" strokeWidth="1.5" />
+          <path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l2.8 2.8M16.2 16.2L19 19M5 19l2.8-2.8M16.2 7.8L19 5" stroke="currentColor" fill="none" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      </button>
+    </footer>
+  )
+}

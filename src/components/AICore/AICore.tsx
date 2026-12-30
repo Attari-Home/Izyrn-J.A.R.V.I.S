@@ -50,7 +50,7 @@ export default function AICore() {
   const getParticleCount = useCallback(() => {
     const quality = settings.animationQuality
     const density = settings.particleDensity / 100
-    const base = quality === 'low' ? 100 : quality === 'medium' ? 250 : 500
+    const base = quality === 'low' ? 50 : quality === 'medium' ? 120 : 200
     return Math.floor(base * density)
   }, [settings.animationQuality, settings.particleDensity])
 
@@ -86,11 +86,11 @@ export default function AICore() {
 
   const initRings = useCallback(() => {
     return [
-      { radius: 100, rotation: 0, speed: 0.3, segments: 60, gapSize: 8, width: 1.5, alpha: 0.5, direction: 1 },
-      { radius: 130, rotation: Math.PI / 4, speed: 0.2, segments: 40, gapSize: 12, width: 1, alpha: 0.35, direction: -1 },
-      { radius: 155, rotation: Math.PI / 2, speed: 0.15, segments: 80, gapSize: 6, width: 0.8, alpha: 0.25, direction: 1 },
-      { radius: 185, rotation: 0, speed: 0.1, segments: 100, gapSize: 4, width: 0.5, alpha: 0.15, direction: -1 },
-      { radius: 210, rotation: Math.PI / 3, speed: 0.08, segments: 50, gapSize: 10, width: 0.5, alpha: 0.1, direction: 1 },
+      { radius: 100, rotation: 0, speed: 0.3, segments: 24, gapSize: 8, width: 1.5, alpha: 0.5, direction: 1 },
+      { radius: 130, rotation: Math.PI / 4, speed: 0.2, segments: 16, gapSize: 12, width: 1, alpha: 0.35, direction: -1 },
+      { radius: 155, rotation: Math.PI / 2, speed: 0.15, segments: 32, gapSize: 6, width: 0.8, alpha: 0.25, direction: 1 },
+      { radius: 185, rotation: 0, speed: 0.1, segments: 40, gapSize: 4, width: 0.5, alpha: 0.15, direction: -1 },
+      { radius: 210, rotation: Math.PI / 3, speed: 0.08, segments: 20, gapSize: 10, width: 0.5, alpha: 0.1, direction: 1 },
     ]
   }, [])
 
@@ -116,8 +116,15 @@ export default function AICore() {
     resize()
     window.addEventListener('resize', resize)
 
-    function draw() {
-      const dt = 0.016
+    const TARGET_FPS = 30
+    const FRAME_INTERVAL = 1000 / TARGET_FPS
+    let lastFrameTime = 0
+
+    function draw(timestamp: number) {
+      animRef.current = requestAnimationFrame(draw)
+      if (timestamp - lastFrameTime < FRAME_INTERVAL) return
+      const dt = (timestamp - lastFrameTime) / 1000 || 0.033
+      lastFrameTime = timestamp
       timeRef.current += dt
       const t = timeRef.current
       const state = stateRef.current
@@ -166,8 +173,8 @@ export default function AICore() {
       const tickRing = 220 + (state === 'speaking' ? audio * 10 : 0)
       ctx.strokeStyle = `rgba(${color.r}, ${color.g}, ${color.b}, 0.15)`
       ctx.lineWidth = 0.5
-      for (let i = 0; i < 72; i++) {
-        const a = (i / 72) * Math.PI * 2 + t * 0.05
+      for (let i = 0; i < 36; i++) {
+        const a = (i / 36) * Math.PI * 2 + t * 0.05
         const inner = tickRing - (i % 6 === 0 ? 8 : 4)
         ctx.beginPath()
         ctx.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner)
@@ -249,7 +256,6 @@ export default function AICore() {
         ctx.fillRect(cx - 200, scanY - 1, 400, 2)
       }
 
-      animRef.current = requestAnimationFrame(draw)
     }
 
     animRef.current = requestAnimationFrame(draw)
