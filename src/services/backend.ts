@@ -108,13 +108,14 @@ export function initBackendListeners() {
   }).catch(() => {})
 }
 
-export async function sendCommand(message: string): Promise<{ text: string; detail?: string }> {
+export async function sendCommand(message: string): Promise<{ text: string; detail?: string; caption?: string; listenMs?: number }> {
   const { addLog } = useStore.getState()
   addLog({ type: 'command', message })
   const result = await window.electronAPI!.aiChat(message)
   if (!result.success) throw new Error(result.error)
-  addLog({ type: 'info', message: result.text! })
-  return { text: result.text!, detail: result.detail }
+  const { text = '', detail, caption, listenMs } = result
+  if (text) addLog({ type: 'info', message: caption || text })
+  return { text, detail, caption, listenMs }
 }
 
 function updateAIStatus() {

@@ -1,8 +1,10 @@
 import { spawn } from 'child_process'
 import { join } from 'path'
 import { directCalls } from './direct-requests'
+import { homework, resetHomework } from './homework'
 import { getFacts } from './memory'
 import { parseNewRoutine, routineSteps } from './routines'
+import { readScreen } from './screen-reader'
 import { TOOL_DEFINITIONS, doneMessage, needsConfirmation, runTool } from './tools'
 
 const OLLAMA_URL = 'http://127.0.0.1:11434'
@@ -41,6 +43,10 @@ export interface Reply {
   text: string
   /** Exact action waiting for the user's approval */
   detail?: string
+  /** Shown instead of the spoken words */
+  caption?: string
+  /** How long to keep listening without "Hey Jarvis", if not the usual time */
+  listenMs?: number
 }
 
 interface ToolCall { id: string; name: string; args: Record<string, any> }
@@ -63,6 +69,7 @@ export function clearHistory() {
   history = []
   awaitingApproval = []
   remainingSteps = []
+  resetHomework()
 }
 
 async function post(url: string, headers: Record<string, string>, body: object): Promise<any> {
@@ -77,7 +84,7 @@ async function post(url: string, headers: Record<string, string>, body: object):
   return data
 }
 
-async function askOllama(config: AIConfig, messages: Message[], useTools = true, maxTokens?: number): Promise<Message> {
+async function askOllama(config: AIConfig, messages: Message[], useTools = true, system = systemPrompt(), maxTokens?: number): Promise<Message> {
   if (!await isOllamaUp()) throw new Error('I need the free Ollama app to think. Install it from ollama.com, then restart me')
   if (downloadingModel) throw new Error('I am still downloading my AI. Give me a few minutes')
   const { message, done_reason } = await post(`${OLLAMA_URL}/api/chat`, {}, {
@@ -88,7 +95,7 @@ async function askOllama(config: AIConfig, messages: Message[], useTools = true,
     options: { num_ctx: 4096, num_gpu: 99, temperature: 0.2, num_predict: maxTokens ?? MAX_REPLY_TOKENS },
     tools: useTools ? TOOL_DEFINITIONS : undefined,
     messages: [
-      { role: 'system', content: systemPrompt() },
+      { role: 'system', content: system },
       ...messages.map((m) => ({
         role: m.role,
         content: m.content,
@@ -104,13 +111,13 @@ async function askOllama(config: AIConfig, messages: Message[], useTools = true,
   }
 }
 
-async function askOpenAI(config: AIConfig, messages: Message[], useTools: boolean): Promise<Message> {
+async function askOpenAI(config: AIConfig, messages: Message[], useTools: boolean, system: string): Promise<Message> {
   const data = await post('https://api.openai.com/v1/chat/completions', { Authorization: `Bearer ${config.apiKey}` }, {
     model: config.model,
     tool_choice: useTools ? 'auto' : 'none',
     tools: TOOL_DEFINITIONS,
     messages: [
-      { role: 'system', content: systemPrompt() },
+      { role: 'system', content: system },
       ...messages.map((m) => ({
         role: m.role,
         content: m.content,
@@ -127,7 +134,7 @@ async function askOpenAI(config: AIConfig, messages: Message[], useTools: boolea
   }
 }
 
-async function askAnthropic(config: AIConfig, messages: Message[], useTools: boolean): Promise<Message> {
+async function askAnthropic(config: AIConfig, messages: Message[], useTools: boolean, system: string): Promise<Message> {
   const converted: { role: string; content: any[] }[] = []
   for (const m of messages) {
     const role = m.role === 'assistant' ? 'assistant' : 'user'
@@ -144,7 +151,7 @@ async function askAnthropic(config: AIConfig, messages: Message[], useTools: boo
   const data = await post('https://api.anthropic.com/v1/messages', { 'x-api-key': config.apiKey, 'anthropic-version': '2023-06-01' }, {
     model: config.model,
     max_tokens: 2048,
-    system: systemPrompt(),
+    system,
     // The definitions are required whenever earlier messages contain tool calls
     tool_choice: { type: useTools ? 'auto' : 'none' },
     tools: TOOL_DEFINITIONS.map(({ function: f }) => ({ name: f.name, description: f.description, input_schema: f.parameters })),
@@ -158,10 +165,10 @@ async function askAnthropic(config: AIConfig, messages: Message[], useTools: boo
   }
 }
 
-function ask(config: AIConfig, messages: Message[], useTools = true): Promise<Message> {
-  if (config.provider === 'anthropic') return askAnthropic(config, messages, useTools)
-  if (config.provider === 'openai') return askOpenAI(config, messages, useTools)
-  return askOllama(config, messages, useTools)
+function ask(config: AIConfig, messages: Message[], useTools = true, system = systemPrompt()): Promise<Message> {
+  if (config.provider === 'anthropic') return askAnthropic(config, messages, useTools, system)
+  if (config.provider === 'openai') return askOpenAI(config, messages, useTools, system)
+  return askOllama(config, messages, useTools, system)
 }
 
 function recentHistory(): Message[] {
@@ -203,7 +210,7 @@ export async function warmUp(config: AIConfig, log: (message: string) => void): 
     for (let i = 0; i < 30 && !await isOllamaUp(); i++) await new Promise((r) => setTimeout(r, 1000))
   }
   if (await isOllamaUp()) await downloadModel(config.model, log)
-  await askOllama(config, [{ role: 'user', content: 'Hello' }], true, 1)
+  await askOllama(config, [{ role: 'user', content: 'Hello' }], true, undefined, 1)
 }
 
 const PROMISE = /\b(?:I can|I'll|I will|let me)\b.{0,20}\b(?:check|look|search|find|open|see)\b/i
@@ -216,6 +223,15 @@ const NEXT_STEP = new RegExp(`(?:,?\\s+and(?:\\s+then)?|,?\\s+then|,)\\s+(?=(?:$
 const IS_ACTION = new RegExp(`^(?:${ACTION}|cancel|remember|forget|stop)\\b`, 'i')
 
 export async function chat(message: string, config: AIConfig, onAction: (description: string) => void): Promise<Reply> {
+  if (!awaitingApproval.length && !routineSteps(message)) {
+    const help = await homework(
+      message,
+      async (system, text) => (await ask(config, [{ role: 'user', content: text }], false, system)).content.trim(),
+      async () => config.permissions.systemInfo === false ? {} : readScreen(),
+    )
+    if (help) return help
+  }
+
   const wasApproved = awaitingApproval.length > 0 && YES.test(message) && !NO.test(message)
   const steps = (!wasApproved && routineSteps(message))
     || (config.provider === 'local' && !wasApproved && !parseNewRoutine(message) ? message.split(NEXT_STEP) : [message])

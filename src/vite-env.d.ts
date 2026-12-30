@@ -25,7 +25,7 @@ interface Window {
     copyFile: (src: string, dst: string) => Promise<any>
     findLargestFiles: (path: string, n: number) => Promise<any>
 
-    aiChat: (message: string) => Promise<{ success: boolean; text?: string; detail?: string; error?: string }>
+    aiChat: (message: string) => Promise<{ success: boolean; text?: string; detail?: string; caption?: string; listenMs?: number; error?: string }>
     aiClearHistory: () => Promise<any>
 
     elevenlabsTTS: (text: string, apiKey: string, voiceId?: string) => Promise<string>

@@ -20,14 +20,14 @@ export default function VoiceControl() {
   const followUpUntil = useRef(0)
   const unfinished = useRef<{ text: string; startedAt: number } | null>(null)
 
-  const reply = async (text: string, detail?: string) => {
+  const reply = async (text: string, { detail, caption = text, listenMs = FOLLOW_UP_MS }: { detail?: string; caption?: string; listenMs?: number } = {}) => {
     const { settings, setAIState, setAudioLevel, setSubtitle } = useStore.getState()
-    setSubtitle({ jarvis: detail ? `${text}  [ ${detail} ]` : text })
+    setSubtitle({ jarvis: detail ? `${caption}  [ ${detail} ]` : caption })
     if (settings.alwaysSpeak) {
       setAIState('speaking')
       await speak(text, settings, setAudioLevel)
     }
-    followUpUntil.current = Date.now() + FOLLOW_UP_MS
+    followUpUntil.current = Date.now() + listenMs
   }
 
   const handleUtterance = async (samples: Float32Array, startedAt: number) => {
@@ -60,9 +60,16 @@ export default function VoiceControl() {
         return
       }
 
+      const before = useStore.getState().subtitle
       setSubtitle({ you: command, jarvis: '' })
-      const { text: answer, detail } = await sendCommand(command)
-      await reply(answer, detail)
+      const { text: answer, ...options } = await sendCommand(command)
+      if (answer) {
+        await reply(answer, options)
+      } else {
+        // Not meant for JARVIS: carry on as if nothing was said
+        setSubtitle(before)
+        followUpUntil.current = Date.now() + (options.listenMs ?? 0)
+      }
     } catch (e: any) {
       addLog({ type: 'error', message: `Voice: ${e.message}` })
       setNotice(`Voice error: ${e.message}`)
