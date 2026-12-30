@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../../store/useStore'
 import { sendCommand } from '../../services/backend'
-import { cancelSpeech, hasMoreSpeech, openMicrophone, parseSpeech, speak } from '../../services/voice'
+import { cancelSpeech, hasMoreSpeech, isStop, openMicrophone, parseSpeech, speak } from '../../services/voice'
 import './VoiceControl.css'
 
 // After JARVIS replies, the user can carry on without the wake word for this long
@@ -11,17 +11,18 @@ export default function VoiceControl() {
   const aiState = useStore((s) => s.aiState)
   const wakeWord = useStore((s) => s.settings.wakeWord)
   const micAllowed = useStore((s) => s.settings.permissions.microphone)
+  const microphoneId = useStore((s) => s.settings.microphoneId)
   const setSettingsOpen = useStore((s) => s.setSettingsOpen)
   const [caption, setCaption] = useState('')
   const followUpUntil = useRef(0)
   const unfinished = useRef<{ text: string; startedAt: number } | null>(null)
 
   const reply = async (text: string, detail?: string) => {
-    const { settings, setAIState } = useStore.getState()
+    const { settings, setAIState, setAudioLevel } = useStore.getState()
     setCaption(detail ? `${text}  [ ${detail} ]` : text)
     if (settings.alwaysSpeak) {
       setAIState('speaking')
-      await speak(text, settings)
+      await speak(text, settings, setAudioLevel)
     }
     followUpUntil.current = Date.now() + FOLLOW_UP_MS
   }
@@ -65,6 +66,15 @@ export default function VoiceControl() {
     }
   }
 
+  // While JARVIS talks, only its name or "stop" interrupts, so background voices don't
+  const handleInterrupt = async (samples: Float32Array) => {
+    const { command, addressed } = parseSpeech(await window.electronAPI!.speechToText(samples))
+    const stop = isStop(command)
+    if (!stop && !addressed) return false
+    cancelSpeech()
+    return !stop
+  }
+
   useEffect(() => {
     const { setDiagnostics, setAIState, setAudioLevel, addLog } = useStore.getState()
     if (!window.electronAPI || !micAllowed) {
@@ -78,9 +88,10 @@ export default function VoiceControl() {
 
     const connect = async () => {
       try {
-        const opened = await openMicrophone({
+        const opened = await openMicrophone(microphoneId, {
           onLevel: setAudioLevel,
           onSpeechStart: () => setAIState('listening'),
+          onInterrupt: handleInterrupt,
           onUtterance: handleUtterance,
           onDisconnect: () => {
             close?.()
@@ -109,7 +120,7 @@ export default function VoiceControl() {
       close?.()
       cancelSpeech()
     }
-  }, [micAllowed])
+  }, [micAllowed, microphoneId])
 
   useEffect(() => window.electronAPI?.onAnnounce(async (text) => {
     await reply(text)

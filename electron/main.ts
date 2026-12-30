@@ -1,6 +1,5 @@
 import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import { join } from 'path'
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs'
 import { getSystemVitals, getTopProcesses, getSystemInfo, getRunningApps } from './services/system-monitor'
 import { launchApp, closeApp } from './services/app-launcher'
 import {
@@ -8,6 +7,9 @@ import {
   renameFile, moveFile, copyFile, findLargestFiles, expandPath,
 } from './services/file-manager'
 import { chat, clearHistory, warmUp, AIConfig } from './services/ai-service'
+import { setMemoryEnabled } from './services/memory'
+import { load, save } from './services/storage'
+import { restoreTimers } from './services/timers'
 import { checkForUpdates } from './services/updater'
 import { detectVoice, loadSpeechModel, synthesize, transcribe } from './services/speech'
 
@@ -16,21 +18,11 @@ let vitalsTimer: ReturnType<typeof setInterval> | null = null
 
 const isDev = !app.isPackaged
 
-const CONFIG_DIR = join(process.env.APPDATA || join(require('os').homedir(), 'AppData', 'Roaming'), 'JARVIS')
-const CONFIG_FILE = join(CONFIG_DIR, 'settings.json')
+const loadSettings = () => load<Record<string, any>>('settings.json', {})
 
-function loadSettings(): Record<string, any> {
-  try {
-    if (existsSync(CONFIG_FILE)) {
-      return JSON.parse(readFileSync(CONFIG_FILE, 'utf-8'))
-    }
-  } catch {}
-  return {}
-}
-
-function saveSettings(settings: Record<string, any>) {
-  mkdirSync(CONFIG_DIR, { recursive: true })
-  writeFileSync(CONFIG_FILE, JSON.stringify(settings, null, 2))
+function applySettings(settings: Record<string, any>) {
+  setMemoryEnabled(settings.conversationMemory !== false)
+  if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!settings.startWithWindows })
 }
 
 function getAIConfig(settings: Record<string, any>): AIConfig {
@@ -202,7 +194,8 @@ ipcMain.handle('load-settings', () => {
 })
 
 ipcMain.handle('save-settings', (_event, settings: Record<string, any>) => {
-  saveSettings(settings)
+  save('settings.json', settings)
+  applySettings(settings)
   return { success: true }
 })
 
@@ -264,7 +257,9 @@ app.on('second-instance', () => {
 const log = (message: string) => mainWindow?.webContents.send('task-log', { type: 'system', message })
 
 app.whenReady().then(() => {
+  applySettings(loadSettings())
   createWindow()
+  mainWindow!.webContents.once('did-finish-load', restoreTimers)
   startVitalsLoop()
   if (app.isPackaged) mainWindow!.webContents.once('did-finish-load', () => checkForUpdates(log))
   warmUp(getAIConfig(loadSettings()), log).catch((e) => console.error('AI failed to start:', e))

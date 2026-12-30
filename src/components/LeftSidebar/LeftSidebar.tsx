@@ -1,4 +1,4 @@
-import { useStore } from '../../store/useStore'
+import { useStore, LogEntry, SystemVitals as Vitals } from '../../store/useStore'
 import './LeftSidebar.css'
 
 export default function LeftSidebar() {
@@ -12,7 +12,7 @@ export default function LeftSidebar() {
   )
 }
 
-function SystemVitals({ vitals }: { vitals: ReturnType<typeof useStore>['systemVitals'] }) {
+function SystemVitals({ vitals }: { vitals: Vitals }) {
   return (
     <div className="glass-panel sidebar-panel">
       <div className="section-title">System Vitals</div>
@@ -100,7 +100,7 @@ function VitalBar({
   )
 }
 
-function Telemetry({ logs }: { logs: ReturnType<typeof useStore>['logs'] }) {
+function Telemetry({ logs }: { logs: LogEntry[] }) {
   return (
     <div className="glass-panel sidebar-panel telemetry-panel">
       <div className="section-title">Telemetry</div>

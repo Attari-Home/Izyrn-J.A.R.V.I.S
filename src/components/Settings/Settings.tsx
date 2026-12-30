@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useStore, Theme } from '../../store/useStore'
 import { saveSettingsToBackend } from '../../services/backend'
 import './Settings.css'
@@ -15,8 +15,17 @@ export default function Settings() {
   const { settings, updateSettings, setSettingsOpen } = useStore()
   const [tab, setTab] = useState<Tab>('ai')
 
-  const handleSave = () => {
+  const [microphones, setMicrophones] = useState<MediaDeviceInfo[]>([])
+
+  useEffect(() => {
+    navigator.mediaDevices?.enumerateDevices().then((devices) => {
+      setMicrophones(devices.filter((d) => d.kind === 'audioinput' && !['default', 'communications', ''].includes(d.deviceId)))
+    }).catch(() => {})
+  }, [])
+
+  const close = () => {
     saveSettingsToBackend()
+    setSettingsOpen(false)
   }
 
   const tabs: { id: Tab; label: string }[] = [
@@ -28,12 +37,12 @@ export default function Settings() {
 
   return (
     <div className="settings-overlay" onClick={(e) => {
-      if (e.target === e.currentTarget) setSettingsOpen(false)
+      if (e.target === e.currentTarget) close()
     }}>
       <div className="settings-modal glass-panel">
         <div className="settings-header">
           <span className="section-title" style={{ marginBottom: 0 }}>Configuration</span>
-          <button className="settings-close" onClick={() => setSettingsOpen(false)}>✕</button>
+          <button className="settings-close" onClick={close}>✕</button>
         </div>
 
         <div className="settings-tabs">
@@ -83,7 +92,7 @@ export default function Settings() {
                 />
               </SettingGroup>
 
-              <SettingGroup label="Conversation Memory">
+              <SettingGroup label="Remember things about me">
                 <ToggleSwitch
                   value={settings.conversationMemory}
                   onChange={(v) => updateSettings({ conversationMemory: v })}
@@ -98,6 +107,17 @@ export default function Settings() {
 
           {tab === 'voice' && (
             <div className="settings-section">
+              <SettingGroup label="Microphone">
+                <select
+                  value={settings.microphoneId}
+                  onChange={(e) => updateSettings({ microphoneId: e.target.value })}
+                  className="setting-select"
+                >
+                  <option value="default">Windows default</option>
+                  {microphones.map((m) => <option key={m.deviceId} value={m.deviceId}>{m.label}</option>)}
+                </select>
+              </SettingGroup>
+
               <SettingGroup label="Always Speak Responses">
                 <ToggleSwitch
                   value={settings.alwaysSpeak}
@@ -174,7 +194,7 @@ export default function Settings() {
               </SettingGroup>
 
               <div className="setting-info">
-                JARVIS is always listening and replies when you pause. The built-in voice is free and works offline. An ElevenLabs key (starts with sk_) is optional.
+                JARVIS is always listening and replies when you pause. Say "stop" to interrupt. The built-in voice is free and works offline. An ElevenLabs key (starts with sk_) is optional.
               </div>
             </div>
           )}
@@ -258,7 +278,7 @@ export default function Settings() {
         </div>
 
         <div className="settings-footer">
-          <button className="settings-save-btn" onClick={() => { handleSave(); setSettingsOpen(false) }}>
+          <button className="settings-save-btn" onClick={close}>
             SAVE & CLOSE
           </button>
         </div>

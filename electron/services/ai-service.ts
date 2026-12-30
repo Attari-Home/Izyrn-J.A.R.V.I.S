@@ -1,5 +1,7 @@
 import { spawn } from 'child_process'
 import { join } from 'path'
+import { directCalls } from './direct-requests'
+import { getFacts } from './memory'
 import { TOOL_DEFINITIONS, doneMessage, needsConfirmation, runTool } from './tools'
 
 const OLLAMA_URL = 'http://127.0.0.1:11434'
@@ -17,9 +19,15 @@ You talk with the user about anything they like, and you get things done on thei
 - For bigger jobs, use several tools one after another until everything asked for is done. "Open Notepad and write a poem" means open_app, then type_text with the whole poem.
 - To write or send a message in a chat, use type_text with press_enter. Use write_file only when the user wants a file or note saved.
 - To play a song or video, use web_search with site youtube.
+- When the user tells you their name, home, job, tastes or plans, use remember.
 - Never claim you did something unless a tool result says it worked. If it failed, say so simply.
 - The user's words come from speech recognition and may be misheard. Work out what they most likely meant, and ask only if you truly can't tell.
 - Each message starts with the current date and time in brackets. Never repeat the brackets.`
+
+function systemPrompt(): string {
+  const facts = getFacts()
+  return facts.length ? `${SYSTEM_PROMPT}\n\nWhat you remember about the user:\n${facts.map((f) => `- ${f}`).join('\n')}` : SYSTEM_PROMPT
+}
 
 export interface AIConfig {
   provider: string
@@ -79,7 +87,7 @@ async function askOllama(config: AIConfig, messages: Message[], maxTokens?: numb
     options: { num_ctx: 4096, num_gpu: 99, temperature: 0.2, num_predict: maxTokens ?? MAX_REPLY_TOKENS },
     tools: TOOL_DEFINITIONS,
     messages: [
-      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'system', content: systemPrompt() },
       ...messages.map((m) => ({
         role: m.role,
         content: m.content,
@@ -100,7 +108,7 @@ async function askOpenAI(config: AIConfig, messages: Message[]): Promise<Message
     model: config.model,
     tools: TOOL_DEFINITIONS,
     messages: [
-      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'system', content: systemPrompt() },
       ...messages.map((m) => ({
         role: m.role,
         content: m.content,
@@ -134,7 +142,7 @@ async function askAnthropic(config: AIConfig, messages: Message[]): Promise<Mess
   const data = await post('https://api.anthropic.com/v1/messages', { 'x-api-key': config.apiKey, 'anthropic-version': '2023-06-01' }, {
     model: config.model,
     max_tokens: 2048,
-    system: SYSTEM_PROMPT,
+    system: systemPrompt(),
     tools: TOOL_DEFINITIONS.map(({ function: f }) => ({ name: f.name, description: f.description, input_schema: f.parameters })),
     messages: converted,
   })
@@ -199,7 +207,7 @@ const NO = /\b(?:no|nope|don't|do not|stop|cancel|wait|never mind|nevermind)\b/i
 // Small local models tend to do the first half of "open Spotify and turn it up" and claim the rest is done
 const ACTION = 'open|close|play|search|look up|write|type|turn|set|make|create|remind|take|mute|pause|copy|move|find|lock|delete|start|launch|send'
 const NEXT_STEP = new RegExp(`(?:,?\\s+and(?:\\s+then)?|,?\\s+then|,)\\s+(?=(?:${ACTION.replace('|send', '')})\\b)`, 'i')
-const IS_ACTION = new RegExp(`^(?:${ACTION})\\b`, 'i')
+const IS_ACTION = new RegExp(`^(?:${ACTION}|cancel|remember|forget|stop)\\b`, 'i')
 
 export async function chat(message: string, config: AIConfig, onAction: (description: string) => void): Promise<Reply> {
   const wasApproved = awaitingApproval.length > 0 && YES.test(message) && !NO.test(message)
@@ -229,6 +237,7 @@ async function respond(message: string, config: AIConfig, onAction: (description
   }
 
   let queue: ToolCall[] = []
+  let direct = false
   if (awaitingApproval.length) {
     const [first, ...rest] = awaitingApproval
     awaitingApproval = []
@@ -249,6 +258,9 @@ async function respond(message: string, config: AIConfig, onAction: (description
     const now = new Date().toLocaleString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })
     currentRequest = message
     history.push({ role: 'user', content: `[${now}] ${message}` })
+    queue = directCalls(message).map((call, i) => ({ id: `direct-${Date.now()}-${i}`, ...call }))
+    direct = queue.length > 0
+    if (direct) history.push({ role: 'assistant', content: '', calls: [...queue] })
   }
 
   for (let step = 0; step < MAX_STEPS; step++) {
@@ -262,12 +274,14 @@ async function respond(message: string, config: AIConfig, onAction: (description
     }
 
     // A finished one-step job needs no second round of thinking
-    if (config.provider === 'local' && quickReplies.length && quickReplies.every(Boolean) && !/,|\b(?:and|then|so)\b/i.test(currentRequest)) {
-      const text = quickReplies.join(' ')
+    const oneStep = direct || (config.provider === 'local' && !/,|\b(?:and|then|so)\b/i.test(currentRequest))
+    if (oneStep && quickReplies.length && quickReplies.every(Boolean)) {
+      const text = [...new Set(quickReplies)].join(' ').replace(/^./, (c) => c.toUpperCase())
       history.push({ role: 'assistant', content: text })
       return { text }
     }
     quickReplies = []
+    direct = false
 
     let answer = await ask(config, recentHistory())
     if (step === 0 && !answer.calls?.length && !answer.cutOff && (IS_ACTION.test(message) || PROMISE.test(answer.content))) {

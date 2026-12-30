@@ -1,9 +1,12 @@
-import { app, BrowserWindow, clipboard, desktopCapturer, screen, shell } from 'electron'
+import { app, clipboard, desktopCapturer, screen, shell } from 'electron'
 import { execFile } from 'child_process'
 import { existsSync, writeFileSync } from 'fs'
 import { join, extname } from 'path'
 import { getSystemVitals, getTopProcesses, getRunningApps } from './system-monitor'
 import { launchApp } from './app-launcher'
+import { forget, remember } from './memory'
+import { addTimer, cancelTimers, describeTimers } from './timers'
+import { DAYS, getNews, getWeather, lookUp } from './web-info'
 import {
   openFolder, listFiles, searchFiles, createFolder,
   renameFile, moveFile, copyFile, findLargestFiles, expandPath, isSafePath,
@@ -22,7 +25,7 @@ interface Tool {
   /** Finishes the sentence "Shall I ...?" */
   describe: (args: Args) => string
   /** What to say on success when there is nothing more to work out */
-  done?: (args: Args) => string
+  done?: (args: Args, result: any) => string
   run: (args: Args) => any
 }
 
@@ -81,12 +84,12 @@ const TOOLS: Record<string, Tool> = {
     run: (a) => openWebsite(a.url),
   },
   web_search: {
-    description: 'Show search results in the browser. Use for weather, news, prices, videos, songs or anything current',
+    description: 'Show search results in the browser. Use for prices, shopping, videos, songs, or when the user wants to see results',
     parameters: { query: { type: 'string' }, site: { type: 'string', enum: ['google', 'youtube', 'maps', 'amazon'] } },
     optional: ['site'],
     permission: 'internet',
     describe: (a) => `search for ${a.query}`,
-    done: (a) => `Here's ${a.query}, sir.`,
+    done: (a) => `Here's what I found for ${a.query}, sir.`,
     run: (a) => {
       const q = encodeURIComponent(a.query)
       const pages: Record<string, string> = {
@@ -285,16 +288,60 @@ const TOOLS: Record<string, Tool> = {
   set_timer: {
     description: 'Set a timer or reminder',
     parameters: { amount: { type: 'number', description: 'The number the user said' }, unit: { type: 'string', enum: ['seconds', 'minutes', 'hours'] }, message: { type: 'string', description: 'What to say when it ends, for example "Sir, time to check the oven"' } },
+    optional: ['message'],
     describe: () => 'set a timer',
     done: (a) => `Timer set for ${a.amount} ${a.unit}, sir.`,
     run: (a) => {
-      setTimeout(() => {
-        const window = BrowserWindow.getAllWindows()[0]
-        window?.webContents.send('announce', a.message || 'Your timer is up.')
-        window?.flashFrame(true)
-      }, Number(a.amount) * { seconds: 1000, minutes: 60000, hours: 3600000 }[a.unit as 'seconds' | 'minutes' | 'hours'])
+      const unit = { seconds: 1000, minutes: 60000, hours: 3600000 }[a.unit as 'seconds' | 'minutes' | 'hours']
+      addTimer(Number(a.amount) * unit, a.message || 'Your timer is up.')
       return { success: true, rings_in: `${a.amount} ${a.unit}` }
     },
+  },
+  running_timers: {
+    description: 'Say how long is left on the timers, or cancel them',
+    parameters: { action: { type: 'string', enum: ['time_left', 'cancel'] } },
+    describe: (a) => a.action === 'cancel' ? 'cancel your timers' : 'check your timers',
+    done: (_a, r) => r.say,
+    run: (a) => ({ success: true, say: a.action === 'cancel' ? (cancelTimers() ? 'Timer cancelled, sir.' : 'No timers are running, sir.') : describeTimers() }),
+  },
+  weather: {
+    description: 'Get the weather. Leave out place if the user did not name one',
+    parameters: { place: { type: 'string', description: 'City' }, day: { type: 'string', enum: ['today', 'tomorrow', ...DAYS] } },
+    optional: ['place', 'day'],
+    permission: 'internet',
+    describe: () => 'check the weather',
+    done: (_a, r) => r.say,
+    run: (a) => getWeather(a.place, a.day),
+  },
+  news: {
+    description: 'Get the latest news headlines, in general or about a topic',
+    parameters: { topic: { type: 'string' } },
+    optional: ['topic'],
+    permission: 'internet',
+    describe: () => 'check the news',
+    done: (_a, r) => r.say,
+    run: (a) => getNews(a.topic),
+  },
+  look_up: {
+    description: 'Look up facts about a person, place, event or thing in Wikipedia, when you are not certain or they may have changed',
+    parameters: { subject: { type: 'string' } },
+    permission: 'internet',
+    describe: (a) => `look up ${a.subject}`,
+    run: (a) => lookUp(a.subject),
+  },
+  remember: {
+    description: 'Remember a lasting fact when the user tells you something about themselves or asks you to remember it',
+    parameters: { fact: { type: 'string', description: 'For example "The user lives in Paris"' } },
+    describe: (a) => `remember that ${a.fact}`,
+    done: () => "I'll remember that, sir.",
+    run: (a) => remember(a.fact),
+  },
+  forget: {
+    description: 'Forget something remembered about the user',
+    parameters: { about: { type: 'string', description: 'One or two key words, or "everything"' } },
+    describe: (a) => `forget ${a.about}`,
+    done: () => 'Forgotten, sir.',
+    run: (a) => forget(a.about),
   },
   power: {
     description: 'Lock, sleep, shut down, restart or sign out of the PC, or cancel a shutdown',
@@ -349,5 +396,5 @@ export async function runTool(name: string, args: Args): Promise<any> {
 }
 
 export function doneMessage(name: string, args: Args, result: any): string | null {
-  return (result?.success && TOOLS[name].done?.(args)) || null
+  return (result?.success && TOOLS[name].done?.(args, result)) || null
 }
