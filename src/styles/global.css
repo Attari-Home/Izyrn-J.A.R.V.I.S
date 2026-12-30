@@ -1,0 +1,188 @@
+:root {
+  --bg-primary: #050a18;
+  --bg-secondary: #0a1628;
+  --bg-panel: rgba(10, 22, 40, 0.85);
+  --bg-panel-hover: rgba(15, 30, 55, 0.9);
+  --border-color: rgba(0, 212, 255, 0.15);
+  --border-glow: rgba(0, 212, 255, 0.3);
+
+  --accent: #00d4ff;
+  --accent-dim: rgba(0, 212, 255, 0.5);
+  --accent-glow: rgba(0, 212, 255, 0.2);
+  --accent-bright: #40e0ff;
+  --accent-secondary: #00ffc8;
+  --accent-tertiary: #7b61ff;
+  --accent-warning: #ff9f43;
+  --accent-danger: #ff4757;
+  --accent-success: #2ed573;
+
+  --text-primary: #e0f0ff;
+  --text-secondary: rgba(160, 200, 230, 0.7);
+  --text-dim: rgba(120, 160, 190, 0.5);
+  --text-accent: #00d4ff;
+
+  --font-display: 'Orbitron', monospace;
+  --font-body: 'Rajdhani', sans-serif;
+  --font-mono: 'Share Tech Mono', monospace;
+
+  --panel-radius: 8px;
+  --glow-sm: 0 0 10px rgba(0, 212, 255, 0.15);
+  --glow-md: 0 0 20px rgba(0, 212, 255, 0.2);
+  --glow-lg: 0 0 40px rgba(0, 212, 255, 0.25);
+
+  --grid-opacity: 0.03;
+}
+
+[data-theme="blue"] {
+  --accent: #4a9eff;
+  --accent-dim: rgba(74, 158, 255, 0.5);
+  --accent-glow: rgba(74, 158, 255, 0.2);
+  --accent-bright: #6db3ff;
+  --border-color: rgba(74, 158, 255, 0.15);
+  --border-glow: rgba(74, 158, 255, 0.3);
+  --text-accent: #4a9eff;
+}
+
+[data-theme="purple"] {
+  --accent: #a855f7;
+  --accent-dim: rgba(168, 85, 247, 0.5);
+  --accent-glow: rgba(168, 85, 247, 0.2);
+  --accent-bright: #c084fc;
+  --border-color: rgba(168, 85, 247, 0.15);
+  --border-glow: rgba(168, 85, 247, 0.3);
+  --text-accent: #a855f7;
+}
+
+[data-theme="red"] {
+  --accent: #ef4444;
+  --accent-dim: rgba(239, 68, 68, 0.5);
+  --accent-glow: rgba(239, 68, 68, 0.2);
+  --accent-bright: #f87171;
+  --border-color: rgba(239, 68, 68, 0.15);
+  --border-glow: rgba(239, 68, 68, 0.3);
+  --text-accent: #ef4444;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+::-webkit-scrollbar {
+  width: 4px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--accent-dim);
+  border-radius: 2px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--accent);
+}
+
+::selection {
+  background: var(--accent-dim);
+  color: var(--text-primary);
+}
+
+input, textarea, select, button {
+  font-family: inherit;
+  color: inherit;
+  outline: none;
+  border: none;
+  background: none;
+}
+
+button {
+  cursor: pointer;
+}
+
+.glass-panel {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-color);
+  border-radius: var(--panel-radius);
+  backdrop-filter: blur(10px);
+}
+
+.glass-panel:hover {
+  border-color: var(--border-glow);
+}
+
+.section-title {
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.section-title::before {
+  content: '';
+  width: 3px;
+  height: 12px;
+  background: var(--accent);
+  border-radius: 1px;
+  box-shadow: var(--glow-sm);
+}
+
+.stat-value {
+  font-family: var(--font-mono);
+  font-size: 20px;
+  color: var(--text-primary);
+}
+
+.stat-label {
+  font-family: var(--font-body);
+  font-size: 11px;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 1; }
+}
+
+@keyframes rotate {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes glow {
+  0%, 100% { box-shadow: var(--glow-sm); }
+  50% { box-shadow: var(--glow-md); }
+}

@@ -1,0 +1,40 @@
+/// <reference types="vite/client" />
+
+interface Window {
+  electronAPI?: {
+    minimize: () => void
+    maximize: () => void
+    close: () => void
+    openExternal: (url: string) => Promise<void>
+    openPath: (path: string) => Promise<void>
+
+    getVitals: () => Promise<any>
+    getSystemInfo: () => Promise<any>
+    getTopProcesses: (n: number) => Promise<any>
+    getRunningApps: () => Promise<any>
+
+    launchApp: (name: string) => Promise<any>
+    closeApp: (name: string) => Promise<any>
+
+    openFolder: (path: string) => Promise<any>
+    listFiles: (path: string, sortBy?: string) => Promise<any>
+    searchFiles: (root: string, pattern: string) => Promise<any>
+    createFolder: (path: string) => Promise<any>
+    renameFile: (oldPath: string, newName: string) => Promise<any>
+    moveFile: (src: string, dst: string) => Promise<any>
+    copyFile: (src: string, dst: string) => Promise<any>
+    findLargestFiles: (path: string, n: number) => Promise<any>
+
+    aiChat: (message: string) => Promise<{ success: boolean; content?: string; error?: string }>
+    aiClearHistory: () => Promise<any>
+
+    loadSettings: () => Promise<any>
+    saveSettings: (settings: any) => Promise<any>
+
+    emergencyStop: () => void
+
+    onSystemVitals: (callback: (vitals: any) => void) => void
+    onAIState: (callback: (state: string) => void) => void
+    onTaskLog: (callback: (log: any) => void) => void
+  }
+}
