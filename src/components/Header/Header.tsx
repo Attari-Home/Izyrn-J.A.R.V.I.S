@@ -3,7 +3,7 @@ import { useStore } from '../../store/useStore'
 import { cancelSpeech } from '../../services/voice'
 import './Header.css'
 
-const DOWNLOAD_URL = 'https://github.com/Izyrn/Izyrn-J.A.R.V.I.S/releases/latest/download/JARVIS-Setup.exe'
+const DOWNLOAD_URL = 'https://github.com/Attari-Home/Izyrn-J.A.R.V.I.S/releases/latest/download/JARVIS-Setup.exe'
 
 export default function Header() {
   const { aiState, backendConnected, diagnostics, emergencyStop } = useStore()

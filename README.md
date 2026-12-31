@@ -6,7 +6,7 @@ A fully functional AI desktop assistant for Windows with a futuristic Iron Man-i
 
 ## Download
 
-[**Download J.A.R.V.I.S. for Windows**](https://github.com/Izyrn/Izyrn-J.A.R.V.I.S/releases/latest/download/JARVIS-Setup.exe)
+[**Download J.A.R.V.I.S. for Windows**](https://github.com/Attari-Home/Izyrn-J.A.R.V.I.S/releases/latest/download/JARVIS-Setup.exe)
 
 It also needs the free [Ollama](https://ollama.com/download) app, which runs the AI on your PC. J.A.R.V.I.S. downloads its AI and speech models the first time it starts.
 
