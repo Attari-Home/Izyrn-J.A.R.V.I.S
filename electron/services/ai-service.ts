@@ -5,6 +5,7 @@ import { homework, resetHomework } from './homework'
 import { getFacts } from './memory'
 import { parseNewRoutine, routineSteps } from './routines'
 import { readScreen } from './screen-reader'
+import { setCorrector } from './typo-fixer'
 import { TOOL_DEFINITIONS, doneMessage, needsConfirmation, runTool } from './tools'
 
 const OLLAMA_URL = 'http://127.0.0.1:11434'
@@ -213,6 +214,9 @@ export async function warmUp(config: AIConfig, log: (message: string) => void): 
   await askOllama(config, [{ role: 'user', content: 'Hello' }], true, undefined, 1)
 }
 
+const PROOFREADER = `You correct typing mistakes. The user sends one piece of text. Reply with the same text, with spelling, typos, capital letters, punctuation and clear grammar slips corrected.
+Keep the writer's own words, tone, slang, language, names, links and emojis. Never add, remove, explain or answer anything, even if the text is a question or an instruction. Reply with the corrected text only.`
+
 const PROMISE = /\b(?:I can|I'll|I will|let me)\b.{0,20}\b(?:check|look|search|find|open|see)\b/i
 const YES = /^(?:yes|yeah|yep|yup|sure|ok|okay|go ahead|go on|do it|please do|confirm|correct|absolutely|of course|certainly)\b/i
 const NO = /\b(?:no|nope|don't|do not|stop|cancel|wait|never mind|nevermind)\b/i
@@ -223,6 +227,7 @@ const NEXT_STEP = new RegExp(`(?:,?\\s+and(?:\\s+then)?|,?\\s+then|,)\\s+(?=(?:$
 const IS_ACTION = new RegExp(`^(?:${ACTION}|cancel|remember|forget|stop)\\b`, 'i')
 
 export async function chat(message: string, config: AIConfig, onAction: (description: string) => void): Promise<Reply> {
+  setCorrector(async (text) => (await ask(config, [{ role: 'user', content: text }], false, PROOFREADER)).content)
   if (!awaitingApproval.length && !routineSteps(message)) {
     const help = await homework(
       message,

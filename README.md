@@ -25,6 +25,10 @@ Updates download by themselves and install when the app closes, so the next laun
 - **Themes** — Cyan, Blue, Purple, and Red color schemes
 - **Emergency Stop** — Instant kill switch for all AI activity
 
+## Fix typos
+
+Select text in any app and say "fix my typos". J.A.R.V.I.S. corrects the spelling and punctuation in place. Press Ctrl+Z to undo it.
+
 ## Homework helper
 
 Say "help me with my homework". J.A.R.V.I.S. reads the question on your screen (or you read it out), gives one hint at a time and checks your sums, but never tells you the answer. It also runs quizzes: "quiz me on the 7 times table", "my spelling words are ..." and "test my spelling".

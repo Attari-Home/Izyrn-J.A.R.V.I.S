@@ -20,6 +20,8 @@ const WINDOW: [RegExp, string][] = [
   [/^(?:quit|exit|close yourself|turn yourself off|shut yourself down|shut down jarvis|quit jarvis|close jarvis)$/i, 'quit'],
 ]
 const BRIEFING = /^(?:(?:good )?morning(?: jarvis| sir)?|brief me|(?:give me |what's |read me )?(?:my|the|a) (?:morning |daily )?briefing)$/i
+// "Check my email" is about the inbox, so "check" also needs a word like "spelling"
+const TYPOS = /^(?!check\b(?!.*\b(?:typo|typing|spelling|grammar|punctuation|mistake|error)))(?:fix|correct|check|clean up|sort out)(?: (?:all|up))?(?: (?:my|the|this|these|any|of|all))* (?:typos?|typing|spellings?|grammar|punctuation|text|sentence|paragraph|message|email|writing|(?:spelling |typing |grammar )?(?:mistakes?|errors?))(?: (?:and|in|for|of|this|my|the|that|please|spelling|grammar|punctuation|typos|text|message|email|mistakes|errors|sentence|paragraph))*$|^(?:proof ?read|spell ?check)(?: (?:this|my|the|that|it|text|message|email))*$/i
 const SCREEN = /\b(?:read|look at|see|check|explain|what(?:'s| is| does| do)|help)\b.*\b(?:my|the|this) screen\b(?!shot)|\bwhat (?:does|is) (?:this|that) (?:error|message|warning|pop ?up|window)\b|^explain (?:this|that) (?:error|message|warning|page|text)|^what does (?:this|that|it) say$/i
 // Not folders, files or parts of a program, which need more thought
 const PROGRAM = /^(open|launch|close|quit)(?: up)? (?!.*\b(?:and|then|folder|file|files|tab|window|page|downloads|documents|desktop|pictures|videos|music|for|to|in|on|with|my|a|an|new|it|that|this|me)\b)([\p{L}\p{N}][\p{L}\p{N} .+-]{1,30})$/iu
@@ -51,6 +53,7 @@ export function directCalls(message: string): Call[] {
   if (window) return [{ name: 'jarvis_window', args: { action: window[1] } }]
   if (BRIEFING.test(text)) return [{ name: 'briefing', args: {} }]
   if (/^(?:what(?:'s| is) (?:playing|this song|this music|that song)|what song is (?:this|that|playing)|who (?:sings|is singing) this)(?: now| right now)?$/i.test(text)) return [{ name: 'now_playing', args: {} }]
+  if (TYPOS.test(text)) return [{ name: 'fix_typos', args: {} }]
   if (SCREEN.test(text)) return [{ name: 'read_screen', args: {} }]
 
   const media = MEDIA.find(([pattern]) => pattern.test(text))

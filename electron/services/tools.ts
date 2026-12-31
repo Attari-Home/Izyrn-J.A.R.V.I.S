@@ -10,6 +10,7 @@ import { powershell } from './powershell'
 import { addRoutine, deleteRoutine } from './routines'
 import { captureScreen, readScreen } from './screen-reader'
 import { addTimer, cancelTimers, describeTimers } from './timers'
+import { fixTypos } from './typo-fixer'
 import { windowCommand } from './windows'
 import { DAYS, getNews, getWeather, lookUp } from './web-info'
 import {
@@ -136,6 +137,15 @@ const TOOLS: Record<string, Tool> = {
       await sendKeys(escaped + (a.press_enter ? '{ENTER}' : ''))
       return { success: true }
     },
+  },
+  fix_typos: {
+    description: 'Correct spelling, typing and punctuation mistakes in the text the user has selected',
+    parameters: {},
+    permission: 'controlWindows',
+    describe: () => 'correct the text you selected',
+    done: (_a, r) => r.say,
+    run: fixTypos,
+    hiddenFromAI: true,
   },
   press_keys: {
     description: 'Press a keyboard shortcut in the focused window, in SendKeys format: ^c is Ctrl+C, %{F4} is Alt+F4, +{TAB} is Shift+Tab, {ENTER}',
