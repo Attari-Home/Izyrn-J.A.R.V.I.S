@@ -19,6 +19,7 @@ Updates download by themselves and install when the app closes, so the next laun
 - **AI Brain** — Configurable AI provider (OpenAI, Anthropic, local via Ollama) with tool calling for real computer control
 - **System Monitoring** — Real-time CPU, RAM, disk, GPU, network, and battery stats
 - **Application Control** — Launch and close Windows applications by name
+- **Web Browsing** — Opens websites and searches in Firefox, or your default browser if Firefox isn't installed
 - **File Management** — Search, list, create, rename, move, and copy files through natural language
 - **Multi-step Automation** — Execute complex commands like "find the largest files in my Downloads"
 - **Permission System** — Granular control over what JARVIS can access

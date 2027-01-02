@@ -1,8 +1,8 @@
-import { app, clipboard, shell } from 'electron'
+import { app, clipboard } from 'electron'
 import { existsSync, writeFileSync } from 'fs'
 import { join, extname } from 'path'
 import { getSystemVitals, getTopProcesses, getRunningApps } from './system-monitor'
-import { launchApp } from './app-launcher'
+import { launchApp, openInBrowser } from './app-launcher'
 import { briefing } from './briefing'
 import { nowPlaying } from './media'
 import { forget, remember } from './memory'
@@ -50,7 +50,7 @@ async function openWebsite(address: string) {
   const url = new URL(/^[a-z]+:\/\//i.test(address) ? address : `https://${address.replace(/\s+/g, '')}`)
   if (!/^https?:$/.test(url.protocol)) throw new Error('Only web addresses can be opened')
   if (!url.hostname.includes('.')) url.hostname += '.com'
-  await shell.openExternal(url.href)
+  await openInBrowser(url.href)
   return { success: true }
 }
 

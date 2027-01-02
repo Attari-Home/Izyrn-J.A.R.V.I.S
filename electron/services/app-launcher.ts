@@ -21,6 +21,7 @@ const COMMON_APPS: Record<string, string[]> = {
   firefox: [
     join(process.env.PROGRAMFILES || '', 'Mozilla Firefox', 'firefox.exe'),
     join(process.env['ProgramFiles(x86)'] || '', 'Mozilla Firefox', 'firefox.exe'),
+    join(process.env.LOCALAPPDATA || '', 'Mozilla Firefox', 'firefox.exe'),
   ],
   edge: [
     join(process.env['ProgramFiles(x86)'] || '', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
@@ -133,6 +134,23 @@ export async function launchApp(name: string): Promise<{ success: boolean; path?
   } catch (e: any) {
     return { success: false, error: e.message }
   }
+}
+
+/** Opens a web page in Firefox, or in the default browser if Firefox is missing or won't start */
+export async function openInBrowser(url: string): Promise<void> {
+  const firefox = COMMON_APPS.firefox.find((p) => existsSync(p))
+  if (firefox) {
+    const started = await new Promise<boolean>((resolve) => {
+      const child = spawn(firefox, ['-new-tab', url], { detached: true, stdio: 'ignore' })
+      child.once('error', () => resolve(false))
+      child.once('spawn', () => {
+        child.unref()
+        resolve(true)
+      })
+    }).catch(() => false)
+    if (started) return
+  }
+  await shell.openExternal(url)
 }
 
 export async function closeApp(name: string): Promise<{ success: boolean; closed?: string[]; error?: string }> {
